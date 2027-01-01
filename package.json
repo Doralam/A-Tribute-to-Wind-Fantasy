@@ -1,0 +1,18 @@
+{
+  "name": "angel-wind-fantasy-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "天使風色幻想 Web — 2.5D 懷舊日系 MMORPG (5倍經驗私服連線版)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "firebase": "^11.4.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#7ec4ee" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>天使風色幻想 Web — 2.5D 懷舊日系 MMORPG (5倍私服版)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="天使風色幻想 2.5D 遊戲畫面"></canvas>
+
+      <!-- 載入中畫面 -->
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="crystal-panel loading-card">
+          <div class="corner-gem tl"></div>
+          <div class="corner-gem tr"></div>
+          <div class="corner-gem bl"></div>
+          <div class="corner-gem br"></div>
+          <div class="loading-wing-title">✦ 天使風色幻想 Web ✦</div>
+          <div class="loading-subtitle">2.5D 懷舊日系 MMORPG ・ 5 倍經驗私服連線版</div>
+          <div class="loading-bar-wrap">
+            <div id="loading-bar-fill" class="loading-bar-fill" style="width: 0%"></div>
+          </div>
+          <div id="loading-text" class="loading-text">正在召喚天使城聖光資源… 0%</div>
+        </div>
+      </div>
+
+      <!-- 經典 RPG UI 疊加層（由 src/ui.js 動態渲染與綁定） -->
+      <div id="ui-root" class="ui-root hidden"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
