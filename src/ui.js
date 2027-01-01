@@ -252,83 +252,148 @@ export class GameUI {
     this.root.classList.remove('hidden');
     let selectedClass = CLASSES[defaultSave.classId] ? defaultSave.classId : 'maid';
     const layer = this.root.querySelector('#login-layer');
+    const cls = CLASSES[selectedClass];
 
-    const render = () => {
-      const cls = CLASSES[selectedClass];
-      layer.innerHTML = `
-        <div class="login-backdrop">
-          <div class="crystal-panel login-card">
-            <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
-            <div class="corner-gem bl"></div><div class="corner-gem br"></div>
-            <div class="login-title">✦ 天使風色幻想 Web ✦</div>
-            <div class="login-sub">V2.0 ・ 6 大獨立地圖 ・ Lv.60 熾天使覺醒</div>
-            ${wasReset ? `<div style="margin-bottom:10px;padding:8px 12px;border-radius:10px;background:rgba(56,189,248,0.2);border:1px solid #7ae8ff;font-size:14px;color:#dff7ff;text-align:center;">已升級至 V2.0，舊版存檔已自動重置為全新 Lv.1！</div>` : ''}
+    layer.innerHTML = `
+      <div class="login-backdrop">
+        <div class="crystal-panel login-card">
+          <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
+          <div class="corner-gem bl"></div><div class="corner-gem br"></div>
+          <div class="login-title">✦ 天使風色幻想 Web ✦</div>
+          <div class="login-sub">V2.0 ・ 6 大獨立地圖 ・ Lv.60 熾天使覺醒</div>
+          ${wasReset ? `<div style="margin-bottom:10px;padding:8px 12px;border-radius:10px;background:rgba(56,189,248,0.2);border:1px solid #7ae8ff;font-size:14px;color:#dff7ff;text-align:center;">已升級至 V2.0，舊版存檔已自動重置為全新 Lv.1！</div>` : ''}
 
-            <label style="display:block;font-size:14px;font-weight:800;color:#ffe599;margin-bottom:4px;">角色暱稱</label>
-            <input id="login-name" class="text-input" maxlength="14" placeholder="輸入角色暱稱（例：星之羽）" value="${esc(defaultSave.name || '')}" />
+          <label for="login-name" style="display:block;font-size:14px;font-weight:800;color:#ffe599;margin-bottom:4px;">角色暱稱</label>
+          <input id="login-name" class="text-input" maxlength="14" placeholder="輸入角色暱稱（例：星之羽）" value="${esc(defaultSave.name || '')}" />
 
-            <div style="margin-top:10px;font-size:14px;font-weight:800;color:#ffe599;">揀選職業（橫向滑動）</div>
-            <div class="class-strip">
+          <div style="margin-top:10px;font-size:14px;font-weight:800;color:#ffe599;">揀選職業（左右滑動或點箭嘴）</div>
+          <div class="class-picker-row">
+            <button id="class-prev" class="strip-nav-btn" type="button" aria-label="向左捲動職業">‹</button>
+            <div class="class-strip" id="class-strip">
               ${CLASS_ORDER.map((id) => {
                 const c = CLASSES[id];
                 return `
-                  <div class="class-card ${id === selectedClass ? 'selected' : ''}" data-cls="${id}">
-                    <img src="${this.portraits[id]}" alt="${esc(c.name)}" />
+                  <button type="button" class="class-card ${id === selectedClass ? 'selected' : ''}" data-cls="${id}">
+                    <img src="${this.portraits[id]}" alt="${esc(c.name)}" draggable="false" />
                     <div class="class-card-name">${esc(c.name)}</div>
-                  </div>`;
+                  </button>`;
               }).join('')}
             </div>
-
-            <div class="class-bio-box">
-              <strong style="color:#ffe599;">${esc(cls.name)}・${esc(cls.title)}</strong><br/>
-              ${esc(cls.bio)}
-            </div>
-
-            <details style="margin-bottom:12px;border:1px solid rgba(230,196,116,0.45);border-radius:10px;padding:8px 10px;background:rgba(12,24,52,0.7);">
-              <summary style="cursor:pointer;font-size:14px;font-weight:800;color:#9be8ff;min-height:28px;">與朋友開房連線設定</summary>
-              <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
-                <input id="login-room" class="text-input" style="min-height:42px;" maxlength="12" value="${esc(defaultRoom || 'ANGEL-01')}" />
-                <button id="login-rand-room" class="btn-secondary" type="button" style="white-space:nowrap;">隨機房</button>
-              </div>
-            </details>
-
-            <button id="login-enter-btn" class="btn-primary" style="width:100%;min-height:50px;font-size:17px;" type="button">踏入天使城 ✦ 開始冒險</button>
+            <button id="class-next" class="strip-nav-btn" type="button" aria-label="向右捲動職業">›</button>
           </div>
+
+          <div id="login-class-bio" class="class-bio-box">
+            <strong style="color:#ffe599;">${esc(cls.name)}・${esc(cls.title)}</strong><br/>
+            ${esc(cls.bio)}
+          </div>
+
+          <details style="margin-bottom:12px;border:1px solid rgba(230,196,116,0.45);border-radius:10px;padding:8px 10px;background:rgba(12,24,52,0.7);">
+            <summary style="cursor:pointer;font-size:14px;font-weight:800;color:#9be8ff;min-height:28px;">與朋友開房連線設定</summary>
+            <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+              <input id="login-room" class="text-input" style="min-height:42px;" maxlength="12" value="${esc(defaultRoom || 'ANGEL-01')}" />
+              <button id="login-rand-room" class="btn-secondary" type="button" style="white-space:nowrap;">隨機房</button>
+            </div>
+          </details>
+
+          <button id="login-enter-btn" class="btn-primary" style="width:100%;min-height:50px;font-size:17px;" type="button">踏入天使城 ✦ 開始冒險</button>
         </div>
-      `;
+      </div>
+    `;
 
-      layer.querySelectorAll('.class-card').forEach((card) => {
-        card.addEventListener('click', () => {
-          this.audio?.playClick?.();
-          selectedClass = card.dataset.cls;
-          const curName = layer.querySelector('#login-name')?.value || '';
-          const curRoom = layer.querySelector('#login-room')?.value || defaultRoom;
-          defaultSave.name = curName;
-          defaultRoom = curRoom;
-          render();
-        });
-      });
+    const strip = layer.querySelector('#class-strip');
+    const bioBox = layer.querySelector('#login-class-bio');
+    const cards = Array.from(layer.querySelectorAll('.class-card'));
+    const prevBtn = layer.querySelector('#class-prev');
+    const nextBtn = layer.querySelector('#class-next');
 
-      layer.querySelector('#login-rand-room')?.addEventListener('click', () => {
-        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-        let code = '';
-        for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
-        layer.querySelector('#login-room').value = code;
-      });
-
-      layer.querySelector('#login-enter-btn').addEventListener('click', () => {
-        this.audio?.unlock?.();
-        this.audio?.playClick?.();
-        const name = (layer.querySelector('#login-name').value || '').trim() || '天使旅人';
-        const roomCode = (layer.querySelector('#login-room')?.value || defaultRoom || 'ANGEL-01').trim().toUpperCase();
-        layer.innerHTML = '';
-        this.root.querySelector('#top-stack').classList.remove('hidden');
-        this.root.querySelector('#bottom-dock').classList.remove('hidden');
-        this.cb.onEnterGame?.({ name, classId: selectedClass, roomCode });
-      });
+    const updateNavArrows = () => {
+      if (!strip) return;
+      const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      if (prevBtn) prevBtn.disabled = strip.scrollLeft <= 2;
+      if (nextBtn) nextBtn.disabled = strip.scrollLeft >= maxScroll - 2;
     };
 
-    render();
+    prevBtn?.addEventListener('click', () => {
+      this.audio?.playClick?.();
+      strip.scrollBy({ left: -140, behavior: 'smooth' });
+    });
+    nextBtn?.addEventListener('click', () => {
+      this.audio?.playClick?.();
+      strip.scrollBy({ left: 140, behavior: 'smooth' });
+    });
+    strip.addEventListener('scroll', updateNavArrows, { passive: true });
+    requestAnimationFrame(updateNavArrows);
+
+    // 滑鼠滾輪橫向滑動職業列
+    strip.addEventListener('wheel', (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && strip.scrollWidth > strip.clientWidth) {
+        e.preventDefault();
+        strip.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+
+    // 滑鼠拖曳橫向滑動（保留手機原生觸控慣性滑動唔受干擾）
+    let dragging = false;
+    let dragged = false;
+    let startX = 0;
+    let startScrollLeft = 0;
+    strip.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      dragging = true;
+      dragged = false;
+      startX = e.clientX;
+      startScrollLeft = strip.scrollLeft;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging || e.pointerType !== 'mouse') return;
+      const dx = e.clientX - startX;
+      if (Math.abs(dx) > 6) {
+        dragged = true;
+        strip.scrollLeft = startScrollLeft - dx;
+      }
+    });
+    const endDrag = (e) => {
+      if (e.pointerType !== 'mouse') return;
+      dragging = false;
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+
+    cards.forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (dragged) {
+          dragged = false;
+          e.preventDefault();
+          return;
+        }
+        this.audio?.playClick?.();
+        selectedClass = card.dataset.cls;
+        const c = CLASSES[selectedClass];
+        cards.forEach((el) => el.classList.toggle('selected', el.dataset.cls === selectedClass));
+        if (bioBox && c) {
+          bioBox.innerHTML = `<strong style="color:#ffe599;">${esc(c.name)}・${esc(c.title)}</strong><br/>${esc(c.bio)}`;
+        }
+        card.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+      });
+    });
+
+    layer.querySelector('#login-rand-room')?.addEventListener('click', () => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      layer.querySelector('#login-room').value = code;
+    });
+
+    layer.querySelector('#login-enter-btn').addEventListener('click', () => {
+      this.audio?.unlock?.();
+      this.audio?.playClick?.();
+      const name = (layer.querySelector('#login-name').value || '').trim() || '天使旅人';
+      const roomCode = (layer.querySelector('#login-room')?.value || defaultRoom || 'ANGEL-01').trim().toUpperCase();
+      layer.innerHTML = '';
+      this.root.querySelector('#top-stack').classList.remove('hidden');
+      this.root.querySelector('#bottom-dock').classList.remove('hidden');
+      this.cb.onEnterGame?.({ name, classId: selectedClass, roomCode });
+    });
   }
 
   // ----- HUD 刷新 -----
