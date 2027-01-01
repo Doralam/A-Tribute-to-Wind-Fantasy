@@ -36,6 +36,8 @@ TARGET_HEIGHTS = {
     "mob_wisp": 160,
     "mob_gargoyle": 200,
     "mob_guardian": 160,
+    # V2.2 英雄碑透明貼圖
+    "prop_monument": 220,
 }
 
 # Per-sprite fine-tuned thresholds and optional hole seeds (raw coordinates)

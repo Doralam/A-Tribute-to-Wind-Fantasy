@@ -32,9 +32,26 @@ export const ASSET_PATHS = {
   mob_wisp: '/assets/mob_wisp.png',
   mob_gargoyle: '/assets/mob_gargoyle.png',
   mob_guardian: '/assets/mob_guardian.png',
+  // V2.2 英雄碑貼圖與 6 張劇情 CG
+  prop_monument: '/assets/prop_monument.png',
+  cg_prologue_skyfall: '/assets/cg_prologue_skyfall.jpg',
+  cg_pet_rescue: '/assets/cg_pet_rescue.jpg',
+  cg_job_advance_1: '/assets/cg_job_advance_1.jpg',
+  cg_truth_crystal: '/assets/cg_truth_crystal.jpg',
+  cg_sunset_oath: '/assets/cg_sunset_oath.jpg',
+  cg_seraphim_awakening: '/assets/cg_seraphim_awakening.jpg',
 };
 
-// 自製日系幻想風發光 SVG 圖示庫
+export const CG_CATALOG = [
+  { id: 'cg_prologue_skyfall', assetKey: 'cg_prologue_skyfall', chapter: '序章', title: '天空裂縫與墜落流星', unlockHint: '首次踏入天使城自動解鎖' },
+  { id: 'cg_pet_rescue', assetKey: 'cg_pet_rescue', chapter: '第二章', title: '迷霧森林收編小翼', unlockHint: 'Lv.12 於翡翠森林擊敗毒菇精靈' },
+  { id: 'cg_job_advance_1', assetKey: 'cg_job_advance_1', chapter: '第二章', title: '聖光廣場一轉誓約', unlockHint: 'Lv.20 擊敗翡翠巨狼後回城搵賽巴斯' },
+  { id: 'cg_truth_crystal', assetKey: 'cg_truth_crystal', chapter: '第四章', title: '水晶壁畫的千年真相', unlockHint: 'Lv.40 擊敗紫晶飛龍' },
+  { id: 'cg_sunset_oath', assetKey: 'cg_sunset_oath', chapter: '第五章', title: '夕陽下的最後誓言', unlockHint: '擊敗遺跡石像鬼並集齊 3 枚聖印' },
+  { id: 'cg_seraphim_awakening', assetKey: 'cg_seraphim_awakening', chapter: '終章', title: '黃金熾天使的覺醒', unlockHint: '討伐祭風聖光祭壇 Lv.60 波利王' },
+];
+
+// 自製日系幻想風發光 SVG 圖示庫（全面取代系統原生 Emoji）
 export const SVG_ICONS = {
   map: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" fill="#63b3ed" fill-opacity=".35" stroke="#ffe599" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="#ffe599" stroke-width="1.6"/><circle cx="12" cy="11" r="2" fill="#ffd84d"/></svg>`,
   menu: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none"><rect x="4" y="5" width="16" height="2.4" rx="1.2" fill="#fff4d1"/><rect x="4" y="10.8" width="16" height="2.4" rx="1.2" fill="#ffd86e"/><rect x="4" y="16.6" width="16" height="2.4" rx="1.2" fill="#fff4d1"/></svg>`,
@@ -54,8 +71,9 @@ export const SVG_ICONS = {
   stone: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><polygon points="12,3 20,9 17,20 7,20 4,9" fill="#70d6ff" stroke="#e8fbff" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   scroll: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><rect x="5" y="4" width="14" height="16" rx="2.5" fill="#d9a6ff" stroke="#fff3ff" stroke-width="1.5"/><path d="M8 9h8M8 13h8M8 17h5" stroke="#4f1c7a" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   tower: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8 21V9l4-6 4 6v12H8z" fill="#a2d9ff" fill-opacity=".45" stroke="#ffe492" stroke-width="1.7"/><path d="M5 21h14M10 13h4M11 17h2" stroke="#ffe492" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-  pet: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><ellipse cx="12" cy="14" rx="7" ry="6" fill="#ff9ec4" stroke="#fff4f8" stroke-width="1.5"/><path d="M12 8c-1-3 1-5 3-4" stroke="#ffe38a" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.6" cy="14" r="1.2" fill="#2d2036"/><circle cx="14.4" cy="14" r="1.2" fill="#2d2036"/></svg>`,
+  pet: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><ellipse cx="12" cy="14" rx="7" ry="6" fill="#fff7fa" stroke="#e8c36c" stroke-width="1.5"/><path d="M5 11C2 9 2 6 5 7M19 11c3-2 3-5 0-4" stroke="#ffe38a" stroke-width="1.8" stroke-linecap="round"/><circle cx="9.6" cy="14" r="1.2" fill="#2d2036"/><circle cx="14.4" cy="14" r="1.2" fill="#2d2036"/></svg>`,
   book: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 5.5A2.5 2.5 0 016.5 3H12v17H6.5A2.5 2.5 0 004 22.5v-17zM20 5.5A2.5 2.5 0 0017.5 3H12v17h5.5a2.5 2.5 0 012.5 2.5v-17z" fill="#9bcfff" fill-opacity=".4" stroke="#ffe492" stroke-width="1.6"/></svg>`,
+  album: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="#5e9be8" fill-opacity=".35" stroke="#ffe599" stroke-width="1.7"/><circle cx="8.5" cy="9.5" r="2" fill="#ffe47d"/><path d="M4 17l5-5 4 4 3-3 4 4" stroke="#d9f5ff" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   bounty: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="4" y="3" width="16" height="18" rx="2.5" fill="#ffd97a" fill-opacity=".35" stroke="#ffe7a3" stroke-width="1.7"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#fff6d4" stroke-width="1.7" stroke-linecap="round"/></svg>`,
   trophy: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M7 4h10v5a5 5 0 01-10 0V4zM12 14v5M8 20h8" stroke="#ffe48f" stroke-width="1.8" stroke-linecap="round"/><path d="M7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3" stroke="#ffe48f" stroke-width="1.6"/></svg>`,
   soundOn: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M5 9h4l5-4v14l-5-4H5V9z" fill="#ffe599" fill-opacity=".7" stroke="#fff8de" stroke-width="1.5"/><path d="M17 9.5a4 4 0 010 5M19.5 7a7.5 7.5 0 010 10" stroke="#9ceeff" stroke-width="1.8" stroke-linecap="round"/></svg>`,
@@ -65,15 +83,26 @@ export const SVG_ICONS = {
   wing: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M3 17c2-7 8-12 18-13-1 5-4 8-8 9 3 1 5 2 6 4-5 1-10 0-16 0z" fill="#fff4bd" stroke="#f0b648" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
   target: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="8" stroke="#ffe27d" stroke-width="1.8"/><circle cx="12" cy="12" r="3.5" fill="#7beeff"/></svg>`,
   skull: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 3a7 7 0 00-5 12v3a1 1 0 001 1h8a1 1 0 001-1v-3a7 7 0 00-5-12z" fill="#ff7382" fill-opacity=".8" stroke="#fff3f5" stroke-width="1.5"/><circle cx="9.5" cy="11" r="1.4" fill="#fff"/><circle cx="14.5" cy="11" r="1.4" fill="#fff"/></svg>`,
+  bolt: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="#ffe066" stroke="#fff7d1" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
+  sparkle: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2z" fill="#ffe580" stroke="#fffbe6" stroke-width="1.2"/></svg>`,
+  crown: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 18L5 7l5 4 2-6 2 6 5-4 2 11H3z" fill="#ffd95c" stroke="#fff5cc" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  megaphone: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="M4 11v2h3l6 4V7L7 11H4zm12-2a4 4 0 010 6" stroke="#fff4c4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  heart: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 20s-7-4.5-8.5-9A4.8 4.8 0 0112 6.8 4.8 4.8 0 0120.5 11C19 15.5 12 20 12 20z" fill="#ff7aa2" stroke="#fff2f6" stroke-width="1.5"/></svg>`,
+  sweat: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 3s6.5 7 6.5 11.5a6.5 6.5 0 01-13 0C5.5 10 12 3 12 3z" fill="#70d2ff" stroke="#f0fbff" stroke-width="1.5"/><path d="M9.5 14a2.5 2.5 0 002 2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  anger: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M6 6l4 4m8-4l-4 4M6 18l4-4m8 4l-4-4" stroke="#ff6b7a" stroke-width="2.6" stroke-linecap="round"/></svg>`,
+  music: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M9 17V6l10-2v11" stroke="#ffe58c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="17.5" r="2.8" fill="#7ce8ff"/><circle cx="17" cy="15.5" r="2.8" fill="#7ce8ff"/></svg>`,
+  question: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8.5 9a3.5 3.5 0 116 2.5c-1.5 1-2.5 1.7-2.5 3.5" stroke="#ffe58f" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.6" fill="#fff5cc"/></svg>`,
+  emoBang: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 4v10" stroke="#ffe46b" stroke-width="3.2" stroke-linecap="round"/><circle cx="12" cy="19" r="2" fill="#fff5c4"/></svg>`,
+  emoGlasses: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="7" stroke="#e8faff" stroke-width="2" fill="#8ad8ff" fill-opacity=".35"/><path d="M7 9l10 6M12 3l1.2 3.2L16 7l-2.8.8L12 11l-1.2-3.2L8 7l2.8-.8L12 3z" fill="#fffbe6"/></svg>`,
 };
 
 export const EMOTES = [
-  { id: 'heart', icon: '❤️', label: '愛心' },
-  { id: 'sweat', icon: '💧', label: '流汗' },
-  { id: 'anger', icon: '💢', label: '發怒' },
-  { id: 'music', icon: '🎵', label: '音符' },
-  { id: 'question', icon: '❓', label: '問號' },
-  { id: 'sparkle', icon: '✨', label: '閃亮' },
+  { id: 'heart', svgKey: 'heart', label: '愛心' },
+  { id: 'sweat', svgKey: 'sweat', label: '流汗' },
+  { id: 'anger', svgKey: 'anger', label: '發怒' },
+  { id: 'music', svgKey: 'music', label: '音符' },
+  { id: 'question', svgKey: 'question', label: '問號' },
+  { id: 'sparkle', svgKey: 'sparkle', label: '閃亮' },
 ];
 
 export const CLASS_TIERS = {
@@ -198,15 +227,16 @@ export const MAPS = {
       { id: 'to_forest', x: 1955, y: 785, targetMap: 'emerald_forest', targetPos: { x: 185, y: 715 }, label: '翡翠森林' },
     ],
     mobSpawns: [
-      { type: 'slime', x: 1505, y: 475 },
-      { type: 'slime', x: 1625, y: 455 },
-      { type: 'slime', x: 1475, y: 755 },
-      { type: 'slime', x: 1595, y: 845 },
-      { type: 'slime', x: 1715, y: 925 },
-      { type: 'rabbit', x: 1755, y: 425 },
-      { type: 'rabbit', x: 1885, y: 475 },
-      { type: 'rabbit', x: 1850, y: 840 },
-      { type: 'rabbit', x: 1720, y: 985 },
+      { type: 'slime', x: 1555, y: 370 },
+      { type: 'slime', x: 1645, y: 455 },
+      { type: 'slime', x: 1690, y: 320 },
+      { type: 'slime', x: 1455, y: 845 },
+      { type: 'slime', x: 1590, y: 815 },
+      { type: 'rabbit', x: 1830, y: 345 },
+      { type: 'rabbit', x: 1935, y: 420 },
+      { type: 'rabbit', x: 1745, y: 840 },
+      { type: 'rabbit', x: 1875, y: 785 },
+      { type: 'rabbit', x: 1820, y: 965 },
     ],
   },
   emerald_forest: {
@@ -410,7 +440,7 @@ export async function loadAllAssets(onProgress) {
       } catch (err) {
         console.warn(`[AssetManifest] 無法載入 ${url}，啟用佔位圖`, err);
         failed.push(key);
-        assets[key] = key.startsWith('map_') ? createPlaceholderMap(key) : createPlaceholderSprite(key);
+        assets[key] = (key.startsWith('map_') || key.startsWith('cg_')) ? createPlaceholderMap(key) : createPlaceholderSprite(key);
       } finally {
         loadedCount += 1;
         if (onProgress) onProgress(loadedCount / entries.length, loadedCount, entries.length);

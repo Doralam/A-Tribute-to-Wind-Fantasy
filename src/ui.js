@@ -1,8 +1,10 @@
 /**
- * src/ui.js — V2.0
- * 高可讀性手機優先水晶介面管理器（深藍半透明 #0e1a36e0 + 香檳金邊框 #e6c474 + 自製發光 SVG 圖示庫）
- * 支援：Flex 縱向頂部堆疊、單行 7 鍵底部列、折疊聊天膠囊、世界地圖跨圖傳送與朋友位置、
- * 九宮格選單抽屜、三格背囊、每日懸賞、30 層試煉塔、波利寵物、怪物圖鑑、強化爐、英雄碑與覺醒證書、AVG 對話框。
+ * src/ui.js — V2.2《天使風色幻想：天空的最後誓言》
+ * 高可讀性手機優先水晶介面：
+ * - 左上角清晰 Lv.X 徽章＋金幣膠囊
+ * - 右上角明確「世界地圖：地點 ▾」按鈕＋九宮格選單（含劇情相簿入口）
+ * - 第 2 行主線章節＋最近小目標；Boss 血條旁「呼叫朋友幫推」閃爍掣
+ * - 零系統原生 Emoji（全部採用 SVG_ICONS）；英雄碑日期防折行；CG 畫廊與章節重溫彈窗
  */
 
 import {
@@ -12,6 +14,7 @@ import {
   MAPS,
   MOBS,
   BESTIARY_ORDER,
+  CG_CATALOG,
   ENHANCE_TABLE,
   EMOTES,
   SVG_ICONS,
@@ -28,7 +31,7 @@ import {
   canClaimAnyBounty,
   hasRedDotAlert,
 } from './progression.js';
-import { STORY_NPCS, getGoalStatus } from './story.js';
+import { STORY_NPCS, STORY_CHAPTER_LIST, getGoalStatus } from './story.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -44,6 +47,7 @@ export class GameUI {
     this.assets = assets;
     this.audio = audio;
     this.cb = callbacks || {};
+    this.cutscene = null;
 
     this.portraits = {};
     for (const id of CLASS_ORDER) {
@@ -74,10 +78,11 @@ export class GameUI {
     }
 
     this.activeModal = null;
+    this.albumTab = 'cg'; // 'cg' | 'chapters'
     this.chatOpen = false;
     this.chatTab = 'normal'; // 'normal' | 'broadcast' | 'system'
     this.chatLogs = { normal: [], broadcast: [], system: [] };
-    this.latestTicker = '歡迎來到天使風色幻想 V2.0！點右上地圖可傳送 6 大區域。';
+    this.latestTicker = '歡迎來到天使風色幻想 V2.2《天空的最後誓言》！';
     this.broadcastTimer = null;
 
     this.forgeBusy = false;
@@ -89,10 +94,11 @@ export class GameUI {
     this.lastSave = null;
     this.lastNetwork = { mode: 'local', roomCode: 'ANGEL-01', allPlayers: {} };
 
-    this.avgState = null;
-    this.avgTimer = null;
-
     this._buildHudShell();
+  }
+
+  setCutscene(cs) {
+    this.cutscene = cs;
   }
 
   _makeThumb(img, w, h, cover = false) {
@@ -131,12 +137,13 @@ export class GameUI {
           <div class="crystal-panel status-box">
             <div class="avatar-wrap">
               <img id="hud-avatar" src="" alt="avatar" />
-              <div id="hud-lv" class="lv-badge">1</div>
+              <div id="hud-lv" class="lv-badge">Lv.1</div>
             </div>
             <div class="status-bars">
               <div class="status-name-line">
                 <span id="hud-name">天使旅人</span>
                 <span id="hud-enh" class="enhance-pill"></span>
+                <span class="gold-inline-pill">${SVG_ICONS.gold}<span id="hud-gold">800</span></span>
               </div>
               <div class="bar-track">
                 <div id="bar-hp" class="bar-fill hp" style="width:100%"></div>
@@ -155,8 +162,8 @@ export class GameUI {
 
           <div class="top-actions">
             <button id="btn-map" class="top-btn map-btn" type="button" aria-label="開啟世界地圖">
-              <div class="top-btn-main">${SVG_ICONS.map}<span id="hud-map-name">天使城</span>▾</div>
-              <div id="hud-map-rec" class="top-btn-sub">Lv.1–10</div>
+              <div class="top-btn-main">${SVG_ICONS.map}<span class="map-prefix-mobile">地圖：</span><span class="map-prefix-desktop">世界地圖：</span><span id="hud-map-name">天使城</span>▾</div>
+              <div class="top-btn-sub"><span class="map-sub-mobile">地圖・</span><span id="hud-map-rec">Lv.1–10</span></div>
             </button>
             <button id="btn-menu" class="top-btn" type="button" aria-label="開啟選單">
               ${SVG_ICONS.menu}
@@ -168,7 +175,8 @@ export class GameUI {
 
         <div class="crystal-panel goal-strip">
           <div class="goal-info">
-            <div id="goal-title" class="goal-title">${SVG_ICONS.seal}<span>目標 Lv.60 覺醒 • 聖印 0/3</span></div>
+            <div id="goal-title" class="goal-title">${SVG_ICONS.seal}<span>序章：前往廣場搵鐵匠阿福報到</span></div>
+            <div id="goal-sub" class="goal-sub">領取強化石 ×5</div>
           </div>
           <button id="btn-goal-nav" class="goal-nav-btn" type="button">自動尋路</button>
         </div>
@@ -180,15 +188,21 @@ export class GameUI {
 
         <div id="boss-panel" class="crystal-panel boss-bar-panel hidden">
           <div class="boss-bar-head">
-            <span id="boss-name">${SVG_ICONS.skull} Boss</span>
-            <span id="boss-hp-text">0/0</span>
+            <span id="boss-name" style="display:inline-flex;align-items:center;gap:4px;">${SVG_ICONS.skull} Boss</span>
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <span id="boss-hp-text">0/0</span>
+              <button id="btn-call-friends" class="call-friends-btn hidden" type="button">呼叫朋友幫推</button>
+            </span>
           </div>
           <div class="boss-bar-track">
             <div id="boss-hp-fill" class="boss-bar-fill" style="width:100%"></div>
           </div>
         </div>
 
-        <div id="dodge-pill" class="dodge-buff-pill hidden">完美閃避 • 2×爆擊</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <div id="dodge-pill" class="dodge-buff-pill hidden">完美閃避 • 2×爆擊</div>
+          <div id="oath-pill" class="oath-buff-pill hidden">誓言庇護 • 攻+25%</div>
+        </div>
       </div>
 
       <div id="bottom-dock" class="bottom-dock hidden">
@@ -235,6 +249,7 @@ export class GameUI {
       <div id="chat-sheet" class="crystal-panel chat-sheet hidden"></div>
       <div id="modal-layer"></div>
       <div id="avg-layer"></div>
+      <div id="side-toast-layer"></div>
       <div id="login-layer"></div>
     `;
 
@@ -242,6 +257,7 @@ export class GameUI {
     this.root.querySelector('#btn-menu').addEventListener('click', () => this.openModal('menu'));
     this.root.querySelector('#btn-goal-nav').addEventListener('click', () => this.cb.onGoalNavigate?.());
     this.root.querySelector('#btn-tower-exit').addEventListener('click', () => this.cb.onExitTower?.());
+    this.root.querySelector('#btn-call-friends').addEventListener('click', () => this.cb.onCallFriends?.());
     this.root.querySelector('#chat-ticker').addEventListener('click', () => this.toggleChat());
 
     for (let i = 0; i < 3; i++) {
@@ -343,7 +359,7 @@ export class GameUI {
             </section>
 
             <section class="cover-form-col">
-              ${wasReset ? `<div class="cover-reset-note">已升級至 V2.0，舊版存檔已自動重置為全新 Lv.1！</div>` : ''}
+              ${wasReset ? `<div class="cover-reset-note">已升級至 V2.2《天空的最後誓言》，舊存檔已重置為全新 Lv.1！</div>` : ''}
 
               <label for="login-name" class="cover-label">角色暱稱</label>
               <input id="login-name" class="text-input cover-input" maxlength="14" placeholder="輸入角色暱稱（例：星之羽）" value="${esc(defaultSave.name || '')}" />
@@ -517,9 +533,11 @@ export class GameUI {
     if (av && av.getAttribute('src') !== this.portraits[hud.classId]) {
       av.src = this.portraits[hud.classId] || '';
     }
-    this.root.querySelector('#hud-lv').textContent = hud.lv;
+    this.root.querySelector('#hud-lv').textContent = `Lv.${hud.lv}`;
     this.root.querySelector('#hud-name').textContent = `${hud.name}・${hud.title}`;
     this.root.querySelector('#hud-enh').textContent = hud.enhance > 0 ? `+${hud.enhance}` : '';
+    const goldEl = this.root.querySelector('#hud-gold');
+    if (goldEl) goldEl.textContent = Math.floor(hud.gold || 0).toLocaleString();
 
     const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
     const mpPct = Math.max(0, Math.min(100, (hud.mp / Math.max(1, hud.maxMp)) * 100));
@@ -537,17 +555,19 @@ export class GameUI {
     const redDot = this.root.querySelector('#menu-red-dot');
     redDot.classList.toggle('hidden', !hasRedDotAlert(s));
 
-    // 第 2 行目標條
+    // 第 2 行目標條（主線章節 ＋ 最近小目標）
     if (s) {
       const g = getGoalStatus(s, hud.mapId);
       const gt = this.root.querySelector('#goal-title');
       gt.innerHTML = `${SVG_ICONS.seal}<span>${esc(g.title)}</span>`;
+      const gs = this.root.querySelector('#goal-sub');
+      if (gs) gs.textContent = g.detail || '';
       const btn = this.root.querySelector('#btn-goal-nav');
       btn.textContent = g.btnText;
       btn.classList.toggle('ready', g.ready);
     }
 
-    // 第 3 行：試煉塔倒數／Boss 血條／完美閃避
+    // 第 3 行：試煉塔倒數／Boss 血條／完美閃避／誓言庇護
     const towerHud = this.root.querySelector('#tower-hud');
     if (hud.tower?.active) {
       towerHud.classList.remove('hidden');
@@ -557,6 +577,7 @@ export class GameUI {
     }
 
     const bossPanel = this.root.querySelector('#boss-panel');
+    const callBtn = this.root.querySelector('#btn-call-friends');
     if (hud.bossBar) {
       bossPanel.classList.remove('hidden');
       const bp = hud.bossBar;
@@ -564,8 +585,10 @@ export class GameUI {
       this.root.querySelector('#boss-name').innerHTML = `${SVG_ICONS.skull}<span>Lv.${bp.lv} ${esc(bp.name)}</span>`;
       this.root.querySelector('#boss-hp-text').textContent = bp.respawnSec > 0 ? `${bp.respawnSec}s 重生` : `${bp.hp.toLocaleString()}/${bp.maxHp.toLocaleString()}`;
       this.root.querySelector('#boss-hp-fill').style.width = `${bp.respawnSec > 0 ? 0 : pct}%`;
+      if (callBtn) callBtn.classList.toggle('hidden', bp.kind !== 'world');
     } else {
       bossPanel.classList.add('hidden');
+      if (callBtn) callBtn.classList.add('hidden');
     }
 
     const dodgePill = this.root.querySelector('#dodge-pill');
@@ -574,6 +597,16 @@ export class GameUI {
       dodgePill.textContent = `完美閃避 2×爆擊 (${hud.perfectDodgeSec.toFixed(1)}s)`;
     } else {
       dodgePill.classList.add('hidden');
+    }
+
+    const oathPill = this.root.querySelector('#oath-pill');
+    if (oathPill) {
+      if (hud.oathBuffSec > 0) {
+        oathPill.classList.remove('hidden');
+        oathPill.textContent = `誓言庇護 攻+25% (${hud.oathBuffSec.toFixed(1)}s)`;
+      } else {
+        oathPill.classList.add('hidden');
+      }
     }
 
     // 底部 7 鍵更新
@@ -612,7 +645,7 @@ export class GameUI {
     this.lastNetwork = { ...this.lastNetwork, ...info };
   }
 
-  // ----- 聊天與廣播 -----
+  // ----- 聊天與廣播（全 SVG，零原生 Emoji） -----
   addChatMessage(tab, sender, text) {
     const line = sender ? `${sender}：${text}` : text;
     this.chatLogs[tab] = this.chatLogs[tab] || [];
@@ -627,10 +660,23 @@ export class GameUI {
   showBroadcast(text) {
     this.addChatMessage('broadcast', '全服公告', text);
     const el = this.root.querySelector('#broadcast-banner');
-    el.textContent = `✦ ${text} ✦`;
+    el.classList.remove('gold-marquee');
+    el.innerHTML = `${SVG_ICONS.megaphone}<span>${esc(text)}</span>`;
     el.classList.remove('hidden');
     clearTimeout(this.broadcastTimer);
     this.broadcastTimer = setTimeout(() => el.classList.add('hidden'), 5200);
+  }
+
+  showGoldMarquee(text) {
+    const el = this.root.querySelector('#broadcast-banner');
+    el.classList.add('gold-marquee');
+    el.innerHTML = `${SVG_ICONS.bolt}<span>${esc(text)}</span>`;
+    el.classList.remove('hidden');
+    clearTimeout(this.broadcastTimer);
+    this.broadcastTimer = setTimeout(() => {
+      el.classList.remove('gold-marquee');
+      el.classList.add('hidden');
+    }, 3200);
   }
 
   toggleChat(forceOpen = null) {
@@ -662,7 +708,7 @@ export class GameUI {
         ${logs.length === 0 ? `<div style="color:#9eb6db;">暫時未有訊息</div>` : logs.map((m) => `<div><span style="color:#9bb6de;">[${m.ts}]</span> ${m.sender ? `<strong style="color:#ffe599;">${esc(m.sender)}：</strong>` : ''}${esc(m.text)}</div>`).join('')}
       </div>
       <div class="emote-row">
-        ${EMOTES.map((e) => `<button class="emote-btn" data-emote="${e.icon}" type="button" title="${e.label}">${e.icon}</button>`).join('')}
+        ${EMOTES.map((e) => `<button class="emote-btn" data-emote="${e.id}" type="button" title="${esc(e.label)}" aria-label="${esc(e.label)}">${SVG_ICONS[e.svgKey] || ''}</button>`).join('')}
       </div>
       <div class="chat-input-row">
         <input id="chat-input" class="text-input" style="min-height:44px;font-size:15px;" maxlength="60" placeholder="同朋友傾偈…" />
@@ -746,6 +792,7 @@ export class GameUI {
     if (this.activeModal === 'tower') return this._renderTowerModal();
     if (this.activeModal === 'pet') return this._renderPetModal();
     if (this.activeModal === 'bestiary') return this._renderBestiaryModal();
+    if (this.activeModal === 'album') return this._renderAlbumModal();
     if (this.activeModal === 'network') return this._renderNetworkModal();
     if (this.activeModal === 'monument') return this._renderMonumentModal();
     if (this.activeModal === 'offline' && payload) return this._renderOfflineModal(payload);
@@ -795,15 +842,16 @@ export class GameUI {
         <span>防爆卷：<strong style="color:#d9a6ff;">${s?.scrolls || 0}</strong></span>
       </div>
       <div class="menu-grid">
+        <button class="menu-tile" data-act="album" type="button">${SVG_ICONS.album}<span>劇情相簿</span></button>
         <button class="menu-tile" data-act="bounty" type="button">${SVG_ICONS.bounty}<span>每日懸賞</span>${bountyDot ? '<span class="red-dot"></span>' : ''}</button>
         <button class="menu-tile" data-act="tower" type="button">${SVG_ICONS.tower}<span>試煉塔</span>${sweepDot ? '<span class="red-dot"></span>' : ''}</button>
-        <button class="menu-tile" data-act="pet" type="button">${SVG_ICONS.pet}<span>波利寵物</span></button>
+        <button class="menu-tile" data-act="pet" type="button">${SVG_ICONS.pet}<span>小翼寵物</span></button>
         <button class="menu-tile" data-act="bestiary" type="button">${SVG_ICONS.book}<span>怪物圖鑑</span></button>
         <button class="menu-tile" data-act="network" type="button">${SVG_ICONS.users}<span>連線房間</span></button>
         <button class="menu-tile" data-act="sound" type="button">${muted ? SVG_ICONS.soundOff : SVG_ICONS.soundOn}<span>${muted ? '開啟音效' : '靜音開關'}</span></button>
         <button class="menu-tile" data-act="monument" type="button">${SVG_ICONS.trophy}<span>英雄碑</span></button>
         <button class="menu-tile" data-act="sit" type="button">${SVG_ICONS.wing}<span>坐下回魔</span></button>
-        <button class="menu-tile" data-act="reset" type="button">${SVG_ICONS.reset}<span style="color:#ff9db0;">重設進度</span></button>
+        <button class="menu-tile" data-act="reset" type="button" style="grid-column:span 3;min-height:54px;flex-direction:row;">${SVG_ICONS.reset}<span style="color:#ff9db0;">重設遊戲進度（從 Lv.1 重開）</span></button>
       </div>
     `);
     body.querySelectorAll('.menu-tile').forEach((btn) => {
@@ -1001,16 +1049,16 @@ export class GameUI {
   }
 
   _renderPetModal() {
-    const pet = this.lastSave?.pet || { unlocked: false, lv: 1, exp: 0, expMax: 80 };
+    const pet = this.lastSave?.pet || { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 };
     const bonus = getPetBonuses(pet);
     const pct = Math.min(100, (pet.exp / Math.max(1, pet.expMax)) * 100);
-    const body = this._wrapModal(SVG_ICONS.pet, '跟尾寵物・迷你波利', `
-      <div style="text-align:center;padding:14px;border-radius:14px;background:var(--bg-card);border:1.5px solid #ff9ec4;margin-bottom:12px;">
-        <div style="font-size:20px;font-weight:900;color:#ffe599;">${pet.unlocked ? `迷你波利 Lv.${pet.lv}` : '尚未解鎖（Lv.12 自動獲得）'}</div>
+    const body = this._wrapModal(SVG_ICONS.pet, `跟尾寵物・${pet.name || '小翼'}`, `
+      <div style="text-align:center;padding:14px;border-radius:14px;background:var(--bg-card);border:1.5px solid #9be8ff;margin-bottom:12px;">
+        <div style="font-size:20px;font-weight:900;color:#ffe599;">${pet.unlocked ? `${esc(pet.name || '小翼')} Lv.${pet.lv}${pet.hasCrown ? '（皇冠）' : ''}` : '尚未解鎖（Lv.12 翡翠森林收編小翼）'}</div>
         <div style="font-size:14px;color:#c6d9f5;margin:6px 0;">${esc(bonus.label)}</div>
         ${pet.unlocked ? `<div class="bar-track" style="height:14px;margin-top:8px;"><div class="bar-fill hp" style="width:${pct}%"></div><div class="bar-label">${pet.exp}/${pet.expMax}</div></div>` : ''}
       </div>
-      <button id="pet-feed-btn" class="btn-primary" style="width:100%;" ${pet.unlocked ? '' : 'disabled'} type="button">一鍵分解低階裝並餵養波利</button>
+      <button id="pet-feed-btn" class="btn-primary" style="width:100%;" ${pet.unlocked ? '' : 'disabled'} type="button">一鍵分解低階裝並餵養小翼</button>
     `);
     body.querySelector('#pet-feed-btn').addEventListener('click', () => { this.cb.onSalvageBag?.(); this._renderPetModal(); });
   }
@@ -1032,6 +1080,88 @@ export class GameUI {
       </div>
     `);
     return body;
+  }
+
+  _renderAlbumModal() {
+    const unlockedCgs = new Set(this.lastSave?.story?.unlockedCgs || []);
+    const completed = new Set(this.lastSave?.story?.completedScenes || []);
+    const tab = this.albumTab || 'cg';
+    const cgContent = `
+      <div class="cg-album-grid">
+        ${CG_CATALOG.map((cg) => {
+          const ok = unlockedCgs.has(cg.assetKey) || unlockedCgs.has(cg.id);
+          const url = ok && this.cutscene ? this.cutscene.getCgUrl(cg.assetKey) : '';
+          return ok
+            ? `<button class="cg-card" data-cg="${esc(cg.assetKey)}" data-title="${esc(cg.title)}" type="button">
+                 <div class="cg-card-thumb"><img src="${url}" alt="${esc(cg.title)}" /></div>
+                 <div class="cg-card-meta">
+                   <div class="cg-card-title">${esc(cg.chapter)}・${esc(cg.title)}</div>
+                   <div class="cg-card-hint">點擊全屏欣賞</div>
+                 </div>
+               </button>`
+            : `<div class="cg-card locked">
+                 <div class="cg-card-thumb">${SVG_ICONS.lock}</div>
+                 <div class="cg-card-meta">
+                   <div class="cg-card-title">${esc(cg.chapter)}・尚未解鎖</div>
+                   <div class="cg-card-hint">${esc(cg.unlockHint)}</div>
+                 </div>
+               </div>`;
+        }).join('')}
+      </div>
+    `;
+    const chapterContent = `
+      <div>
+        ${STORY_CHAPTER_LIST.map((ch) => {
+          const ok = completed.has(ch.id);
+          return `
+            <div class="list-card">
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:15px;font-weight:900;color:${ok ? '#ffe599' : '#9fb6dc'};">${esc(ch.chapter)}〈${esc(ch.title)}〉</div>
+                <div style="font-size:13px;color:#c6d9f5;">${ok ? '已通關，可隨時重溫動畫' : '推進主線進度後解鎖'}</div>
+              </div>
+              <button class="${ok ? 'btn-primary' : 'btn-secondary'}" style="min-height:42px;padding:6px 12px;font-size:14px;" data-replay="${esc(ch.id)}" ${ok ? '' : 'disabled'} type="button">
+                ${ok ? '重溫' : '未解鎖'}
+              </button>
+            </div>`;
+        }).join('')}
+      </div>
+    `;
+
+    const body = this._wrapModal(SVG_ICONS.album, '劇情與水彩 CG 相簿', `
+      <div class="album-tabs">
+        <button class="album-tab ${tab === 'cg' ? 'active' : ''}" data-atab="cg" type="button">CG 畫廊 (${unlockedCgs.size}/${CG_CATALOG.length})</button>
+        <button class="album-tab ${tab === 'chapters' ? 'active' : ''}" data-atab="chapters" type="button">章節重溫</button>
+      </div>
+      ${tab === 'cg' ? cgContent : chapterContent}
+    `);
+
+    body.querySelectorAll('[data-atab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.albumTab = btn.dataset.atab;
+        this._renderAlbumModal();
+      });
+    });
+    body.querySelectorAll('[data-cg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.cg;
+        const title = btn.dataset.title;
+        const url = this.cutscene ? this.cutscene.getCgUrl(key) : `/assets/${key}.jpg`;
+        const lb = document.createElement('div');
+        lb.className = 'cg-lightbox';
+        lb.innerHTML = `
+          <img src="${url}" alt="${esc(title)}" />
+          <div style="font-size:16px;font-weight:900;color:#ffe694;">${esc(title)}</div>
+          <button class="btn-secondary" type="button">關閉預覽</button>
+        `;
+        lb.addEventListener('click', () => lb.remove());
+        this.root.appendChild(lb);
+      });
+    });
+    body.querySelectorAll('[data-replay]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onReplayScene?.(btn.dataset.replay);
+      });
+    });
   }
 
   _renderNetworkModal() {
@@ -1079,12 +1209,12 @@ export class GameUI {
         </div>`}
       <div style="font-size:15px;font-weight:900;color:#ffe599;margin-bottom:8px;">歷代刻名英雄</div>
       ${list.map((e, i) => `
-        <div class="list-card">
-          <div>
+        <div class="list-card monument-row">
+          <div style="min-width:0;flex:1 1 auto;">
             <div style="font-size:15px;font-weight:900;color:#ffe599;">#${i + 1} ${esc(e.name)}</div>
-            <div style="font-size:13px;color:#c6d9f5;">Lv.${e.lv} • +${e.enhance} • ${esc(e.date)}</div>
+            <div class="monument-meta">Lv.${e.lv} • +${e.enhance} • ${esc(e.date)}</div>
           </div>
-          <span style="font-size:13px;color:#8cf2ff;">${esc(e.note || '覺醒熾天使')}</span>
+          <span class="monument-note">${esc(e.note || '覺醒熾天使')}</span>
         </div>`).join('')}
     `);
     return body;
@@ -1096,7 +1226,7 @@ export class GameUI {
     const body = this._wrapModal(SVG_ICONS.auto, '離線掛機收益結算（0.5x 減半）', `
       <div style="text-align:center;margin-bottom:12px;">
         <div style="font-size:15px;color:#c6d9f5;">離線時間：<strong style="color:#ffe599;">${hrs} 小時 ${mins} 分鐘</strong>${rw.capped ? '（已達 12h 上限）' : ''}</div>
-        <div style="font-size:13px;color:#ffbe76;margin-top:4px;">依 V2.0 平衡規則，離線經驗按 0.5x 減半倍率計算</div>
+        <div style="font-size:13px;color:#ffbe76;margin-top:4px;">依 V2.2 平衡規則，離線經驗按 0.5x 減半倍率計算</div>
       </div>
       <div class="cost-grid">
         <div class="cost-pill"><span>經驗值</span><strong style="color:#ffe599;">+${rw.exp.toLocaleString()}</strong></div>
@@ -1116,7 +1246,7 @@ export class GameUI {
   _renderResetConfirm() {
     const body = this._wrapModal(SVG_ICONS.reset, '重設遊戲進度', `
       <div style="font-size:15px;line-height:1.55;margin-bottom:14px;color:#ffdfe5;">
-        確定要徹底清除所有進度（等級、裝備、聖印、懸賞、試煉塔紀錄），重新以 <strong>Lv.1</strong> 開始嗎？
+        確定要徹底清除所有進度（等級、裝備、聖印、懸賞、試煉塔、劇情 CG 紀錄），重新以 <strong>Lv.1</strong> 開始嗎？
       </div>
       <div style="display:flex;gap:10px;">
         <button id="reset-cancel" class="btn-secondary" style="flex:1;" type="button">取消</button>
@@ -1127,113 +1257,6 @@ export class GameUI {
     body.querySelector('#reset-confirm').addEventListener('click', () => {
       this.closeModal();
       this.cb.onResetProgress?.();
-    });
-  }
-
-  // ----- 精簡 AVG 對話框（支援港式幽默互動選項） -----
-  showAvgScene(scene, onComplete) {
-    if (!scene?.lines?.length) { onComplete?.(); return; }
-    this.cb.onDialogueActive?.(true);
-    this.avgState = { lines: [...scene.lines], idx: 0, charIdx: 0, onComplete, awaitingChoice: false };
-    this._renderAvgLine();
-  }
-
-  _renderAvgLine() {
-    const layer = this.root.querySelector('#avg-layer');
-    const st = this.avgState;
-    if (!st || st.idx >= st.lines.length) {
-      clearInterval(this.avgTimer);
-      layer.innerHTML = '';
-      const done = st?.onComplete;
-      this.avgState = null;
-      this.cb.onDialogueActive?.(false);
-      done?.();
-      return;
-    }
-
-    const line = st.lines[st.idx];
-    const port = this.npcPortraits[line.speaker] || this.npcPortraits.lilith;
-    const fullText = line.text || '';
-
-    layer.innerHTML = `
-      <div class="avg-overlay" id="avg-click-area">
-        <div class="avg-box" id="avg-box">
-          <div class="avg-head">
-            <div class="avg-speaker-wrap">
-              <img class="avg-portrait" src="${port}" alt="${esc(line.name)}" />
-              <div class="avg-speaker-name">${esc(line.name)}</div>
-            </div>
-            <button id="avg-skip" class="btn-secondary" style="min-height:40px;padding:4px 12px;" type="button">跳過</button>
-          </div>
-          <div id="avg-text" class="avg-text"></div>
-          <div id="avg-choices" class="avg-choices hidden"></div>
-          <div id="avg-hint" class="avg-hint">點擊任意處繼續 ▾</div>
-        </div>
-      </div>
-    `;
-
-    const textEl = layer.querySelector('#avg-text');
-    const choicesEl = layer.querySelector('#avg-choices');
-    const hintEl = layer.querySelector('#avg-hint');
-
-    clearInterval(this.avgTimer);
-    st.charIdx = 0;
-    st.awaitingChoice = false;
-    this.avgTimer = setInterval(() => {
-      st.charIdx += 1;
-      textEl.textContent = fullText.slice(0, st.charIdx);
-      if (st.charIdx % 3 === 0) this.audio?.playDialogueTick?.();
-      if (st.charIdx >= fullText.length) {
-        clearInterval(this.avgTimer);
-        this._finishAvgTyping(line, choicesEl, hintEl);
-      }
-    }, 28);
-
-    layer.querySelector('#avg-skip').addEventListener('click', (e) => {
-      e.stopPropagation();
-      clearInterval(this.avgTimer);
-      st.idx = st.lines.length;
-      this._renderAvgLine();
-    });
-
-    layer.querySelector('#avg-click-area').addEventListener('click', (e) => {
-      if (e.target.closest('.avg-choice-btn')) return;
-      if (st.charIdx < fullText.length) {
-        clearInterval(this.avgTimer);
-        st.charIdx = fullText.length;
-        textEl.textContent = fullText;
-        this._finishAvgTyping(line, choicesEl, hintEl);
-      } else if (!st.awaitingChoice) {
-        st.idx += 1;
-        this._renderAvgLine();
-      }
-    });
-  }
-
-  _finishAvgTyping(line, choicesEl, hintEl) {
-    const st = this.avgState;
-    if (!st || !line.choices?.length) return;
-    st.awaitingChoice = true;
-    hintEl.textContent = '請選擇一個回覆';
-    choicesEl.classList.remove('hidden');
-    choicesEl.innerHTML = line.choices.map((c, i) => `
-      <button class="btn-secondary avg-choice-btn" style="width:100%;justify-content:flex-start;text-align:left;min-height:46px;font-size:15px;" data-ci="${i}" type="button">
-        ▸ ${esc(c.label)}
-      </button>
-    `).join('');
-    choicesEl.querySelectorAll('.avg-choice-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const ch = line.choices[Number(btn.dataset.ci)];
-        this.audio?.playClick?.();
-        st.awaitingChoice = false;
-        st.lines.splice(st.idx + 1, 0, {
-          speaker: ch.replySpeaker,
-          name: ch.replyName,
-          text: ch.reply,
-        });
-        st.idx += 1;
-        this._renderAvgLine();
-      });
     });
   }
 }

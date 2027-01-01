@@ -13,7 +13,7 @@
 
 import { CLASSES, CLASS_TIERS, MAP_ORDER, MAPS, MOBS } from './assetManifest.js';
 
-export const SAVE_VERSION = 'v2.0_6maps_reset';
+export const SAVE_VERSION = 'v2.2_full_story_cg';
 export const MAX_LEVEL = 60;
 export const BAG_LIMIT = 30;
 export const REQUIRED_SEALS = 3;
@@ -312,7 +312,7 @@ export function createFreshSave(name = '', classId = 'maid') {
     lastMapId: 'angel_city',
     equipped: starterEquipment(safeClass),
     bag: [],
-    pet: { unlocked: false, lv: 1, exp: 0, expMax: 80 },
+    pet: { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 },
     daily: createDailyBounties(),
     tower: { highestCleared: 0, sweepDate: '' },
     bestiary: {},
@@ -320,6 +320,17 @@ export function createFreshSave(name = '', classId = 'maid') {
       openingDone: false,
       adv20Done: false,
       awakeningDone: false,
+    },
+    story: {
+      chapter: 0,
+      unlockedCgs: [],
+      completedScenes: [],
+      prairieShards: 0,
+      killedWolf: false,
+      killedCrab: false,
+      killedWyvern: false,
+      killedGargoyle: false,
+      lv5ToastShown: false,
     },
     monument: [
       { name: '聖亞里昂初代誓約者', classId: 'knight', lv: 60, enhance: 10, date: '2026-12-25', note: '首位點亮天使城晨光嘅英雄' },
@@ -330,7 +341,7 @@ export function createFreshSave(name = '', classId = 'maid') {
 }
 
 /**
- * 檢查並執行 V2.0 存檔版本遷移：版本不符一律徹底清空舊存檔重置為 Lv.1
+ * 檢查並執行 V2.2 存檔版本遷移：版本不符一律徹底清空舊存檔重置為 Lv.1
  */
 export function checkAndMigrateSaveVersion() {
   try {
@@ -384,6 +395,12 @@ export function loadSave() {
       tower: { ...base.tower, ...(parsed.tower || {}) },
       bestiary: parsed.bestiary && typeof parsed.bestiary === 'object' ? parsed.bestiary : {},
       storyFlags: { ...base.storyFlags, ...(parsed.storyFlags || {}) },
+      story: {
+        ...base.story,
+        ...(parsed.story || {}),
+        unlockedCgs: Array.isArray(parsed.story?.unlockedCgs) ? parsed.story.unlockedCgs : [],
+        completedScenes: Array.isArray(parsed.story?.completedScenes) ? parsed.story.completedScenes : [],
+      },
       monument: Array.isArray(parsed.monument) && parsed.monument.length ? parsed.monument : base.monument,
     };
     ensureDailyReset(merged);

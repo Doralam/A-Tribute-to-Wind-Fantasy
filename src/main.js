@@ -1,15 +1,15 @@
 /**
- * src/main.js — V2.0
+ * src/main.js — V2.2《天使風色幻想：天空的最後誓言》
  * 啟動與協調核心：
- * - SAVE_VERSION 自動清舊存檔重置 Lv.1
+ * - SAVE_VERSION = 'v2.2_full_story_cg' 自動清舊存檔重置 Lv.1，確保完整體驗序章 CG
+ * - 接入電影級 CutsceneEngine 與完整 7 段主線劇本觸發鏈（含防硬切佇列、側邊賀電氣泡、劇情相簿重溫）
  * - 離線掛機結算 (>=5 分鐘，上限 12h，0.5x 減半經驗)
- * - 6 大地圖跨圖多人同步與朋友所在位置
- * - 每日誓約懸賞 / 祭風試煉塔 / 迷你波利寵物 / 三格裝備無損繼承強化
- * - 精簡 AVG 節點（開場、Lv.20 搞笑選項一轉、Lv.60 覺醒終章；絕不打斷衝裝慶祝！）
+ * - 6 大地圖跨圖多人同步、Boss 50% 誓言庇護、終章慢動作覺醒與彩虹寶箱波利跑馬燈
  */
 
 import { loadAllAssets, ENHANCE_TABLE, MAPS } from './assetManifest.js';
 import { AudioEngine } from './audio.js';
+import { CutsceneEngine } from './cutscene.js';
 import { GameEngine } from './engine.js';
 import { NetworkManager } from './network.js';
 import { GameUI } from './ui.js';
@@ -53,17 +53,48 @@ async function bootstrap() {
   const { assets } = await loadAllAssets((ratio, done, total) => {
     const pct = Math.round(ratio * 100);
     if (barFill) barFill.style.width = `${pct}%`;
-    if (loadText) loadText.textContent = `正在載入 6 大地圖與魔物素材… ${done}/${total} (${pct}%)`;
+    if (loadText) loadText.textContent = `正在載入 6 大地圖與劇情 CG 素材… ${done}/${total} (${pct}%)`;
   });
 
   if (loadOverlay) loadOverlay.classList.add('hidden');
 
   const { save: loadedSave, wasReset } = loadSave();
   let save = loadedSave;
+  save.story = save.story || {
+    chapter: 0,
+    unlockedCgs: [],
+    completedScenes: [],
+    prairieShards: 0,
+    killedWolf: false,
+    killedCrab: false,
+    killedWyvern: false,
+    killedGargoyle: false,
+    lv5ToastShown: false,
+  };
+  save.pet = save.pet || { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 };
+
   const audio = new AudioEngine();
   let engine = null;
   let network = null;
   let ui = null;
+  let cutscene = null;
+
+  const hasDone = (sceneId) => (save.story?.completedScenes || []).includes(sceneId);
+  const markDone = (sceneId) => {
+    if (!save.story.completedScenes) save.story.completedScenes = [];
+    if (!save.story.completedScenes.includes(sceneId)) {
+      save.story.completedScenes.push(sceneId);
+      persistSave(save);
+    }
+  };
+  const unlockCg = (cgKey) => {
+    if (!cgKey) return;
+    if (!save.story.unlockedCgs) save.story.unlockedCgs = [];
+    if (!save.story.unlockedCgs.includes(cgKey)) {
+      save.story.unlockedCgs.push(cgKey);
+      persistSave(save);
+    }
+  };
 
   const bumpBounty = (id, delta = 1) => {
     ensureDailyReset(save);
@@ -71,6 +102,91 @@ async function bootstrap() {
     if (task && !task.claimed) {
       task.progress = Math.min(task.target, task.progress + delta);
     }
+  };
+
+  const triggerPetRescue = () => {
+    if (hasDone('ch2_pet') || save.pet?.unlocked) return;
+    markDone('ch2_pet');
+    save.pet.unlocked = true;
+    save.pet.name = '小翼';
+    persistSave(save);
+    cutscene?.enqueue(STORY_SCENES.ch2_pet, {
+      delayMs: 500,
+      onComplete: () => {
+        engine?.syncFromSave(false);
+        ui.addChatMessage('system', '小翼', '【小翼】已加入冒險！餵養多餘裝備可提升掉寶與拾取範圍！');
+      },
+    });
+  };
+
+  const triggerAdvancement20 = () => {
+    if (save.lv < 20 || !save.story.killedWolf || hasDone('ch2_adv20')) return;
+    markDone('ch2_adv20');
+    persistSave(save);
+    cutscene?.enqueue(STORY_SCENES.ch2_adv20, {
+      delayMs: 400,
+      onComplete: () => {
+        save.stones = (save.stones || 0) + 3;
+        save.scrolls = (save.scrolls || 0) + 1;
+        save.gold = (save.gold || 0) + 3000;
+        persistSave(save);
+        engine?.syncFromSave(false);
+        ui.addChatMessage('system', '一轉誓約', '完成一轉〈天使城誓約者〉！獲贈強化石 ×3、防爆卷 ×1、金幣 3,000，已解鎖第 3 招全屏奧義！');
+      },
+    });
+  };
+
+  const triggerTruthCh4 = () => {
+    if (save.lv < 40 || !save.story.killedWyvern || hasDone('ch4_truth')) return;
+    markDone('ch4_truth');
+    persistSave(save);
+    cutscene?.enqueue(STORY_SCENES.ch4_truth, {
+      delayMs: 500,
+      onComplete: () => {
+        engine?.syncFromSave(false);
+        ui.showBroadcast(`${save.name} 突破 Lv.40 完成二轉，揭開千年前黃金熾天使的真相！`);
+        network?.sendBroadcast(`${save.name} 突破 Lv.40 完成二轉，周身星光粒子光環已解鎖！`);
+      },
+    });
+  };
+
+  const triggerSunsetCh5 = () => {
+    if (!save.story.killedGargoyle || (save.angelSeals || 0) < REQUIRED_SEALS || hasDone('ch5_sunset')) return;
+    markDone('ch5_sunset');
+    persistSave(save);
+    cutscene?.enqueue(STORY_SCENES.ch5_sunset, {
+      delayMs: 500,
+      onComplete: () => {
+        ui.addChatMessage('system', '主線', '三枚天使聖印已匯聚成雲端光橋！前往【祭風聖光祭壇】迎接終章決戰！');
+      },
+    });
+  };
+
+  const triggerAwakening = () => {
+    if (save.awakened) return;
+    save.awakened = true;
+    save.pet.hasCrown = true;
+    save.stones = (save.stones || 0) + 10;
+    save.scrolls = (save.scrolls || 0) + 3;
+    save.gold = (save.gold || 0) + 20000;
+    save.monument.unshift({
+      name: save.name,
+      classId: save.classId,
+      lv: save.lv,
+      enhance: save.enhance,
+      date: getTodayKey(),
+      note: '覺醒熾天使',
+    });
+    markDone('ch6_awakening');
+    persistSave(save);
+    engine?.syncFromSave(true);
+    const msg = `恭賀 ${save.name} 完成〈天空的最後誓言〉，熾天使之翼永久展開並刻名英雄碑！`;
+    ui.showBroadcast(msg);
+    network?.sendBroadcast(msg);
+    cutscene?.enqueue(STORY_SCENES.ch6_awakening, {
+      delayMs: 250,
+      onComplete: () => ui.openModal('monument'),
+    });
   };
 
   const triggerForge = (useProtect) => {
@@ -122,6 +238,11 @@ async function bootstrap() {
             ui.showBroadcast(msg);
             network?.sendBroadcast(msg);
           }
+          // 防硬切保護：衝上 +3 後等待關窗並延遲 1.5s 再彈第一章後續對話
+          if (save.enhance >= 3 && !hasDone('ch1_plus3')) {
+            markDone('ch1_plus3');
+            cutscene?.enqueue(STORY_SCENES.ch1_plus3, { delayMs: 1500 });
+          }
         } else if (actuallyProtect) {
           audio.playForgeFail(true);
           ui.forgeResultMsg = `強化失敗！幸好「防爆守護卷」保住了 +${enh}！`;
@@ -143,49 +264,6 @@ async function bootstrap() {
         ui.refreshModalIfOpen('forge');
       }
     }, 250);
-  };
-
-  const maybeTriggerAdvancement20 = () => {
-    if (save.lv >= 20 && !save.storyFlags?.adv20Done) {
-      save.storyFlags.adv20Done = true;
-      persistSave(save);
-      setTimeout(() => {
-        ui.showAvgScene(STORY_SCENES.advancement_20, () => {
-          save.stones = (save.stones || 0) + 3;
-          save.scrolls = (save.scrolls || 0) + 1;
-          save.gold = (save.gold || 0) + 3000;
-          persistSave(save);
-          engine.syncFromSave(false);
-          ui.addChatMessage('system', '系統', '完成一轉〈天使城誓約者〉！獲贈強化石 ×3、防爆卷 ×1、金幣 3,000，已解鎖第 3 招全屏奧義！');
-        });
-      }, 650);
-    }
-  };
-
-  const maybeTriggerAwakening = () => {
-    if (!save.awakened && save.lv >= 60 && (save.angelSeals || 0) >= REQUIRED_SEALS) {
-      save.awakened = true;
-      save.storyFlags.awakeningDone = true;
-      save.stones = (save.stones || 0) + 10;
-      save.scrolls = (save.scrolls || 0) + 3;
-      save.gold = (save.gold || 0) + 20000;
-      save.monument.unshift({
-        name: save.name,
-        classId: save.classId,
-        lv: save.lv,
-        enhance: save.enhance,
-        date: getTodayKey(),
-        note: '覺醒熾天使',
-      });
-      persistSave(save);
-      engine.syncFromSave(true);
-      const msg = `恭賀 ${save.name} 完成〈Lv.60 熾天使覺醒試煉〉，熾天使之翼永久展開並刻名英雄碑！`;
-      ui.showBroadcast(msg);
-      network?.sendBroadcast(msg);
-      ui.showAvgScene(STORY_SCENES.awakening_60, () => {
-        ui.openModal('monument');
-      });
-    }
   };
 
   ui = new GameUI(uiRoot, assets, audio, {
@@ -219,13 +297,17 @@ async function bootstrap() {
       });
       await network.connect(roomCode, engine.getNetworkState());
 
-      ui.addChatMessage('system', '系統', '歡迎來到 V2.0 天使城！手動打怪 100% 經驗，內掛開啟減半為 0.5x。');
+      ui.addChatMessage('system', '系統', '歡迎來到 V2.2《天空的最後誓言》！手動打怪 100% 經驗，內掛減半為 0.5x。');
       if (offlineRw) {
         ui.openModal('offline', offlineRw);
-      } else if (!save.storyFlags?.openingDone) {
-        save.storyFlags.openingDone = true;
-        persistSave(save);
-        setTimeout(() => ui.showAvgScene(STORY_SCENES.opening), 450);
+      }
+      if (!hasDone('prologue')) {
+        cutscene?.enqueue(STORY_SCENES.prologue, {
+          delayMs: 500,
+          onComplete: () => {
+            ui.addChatMessage('system', '序章', '請點擊右上目標條【尋路阿福】，前往廣場搵鐵匠阿福領取強化石！');
+          },
+        });
       }
     },
     onDialogueActive: (flag) => engine?.setDialogueActive(flag),
@@ -239,15 +321,32 @@ async function bootstrap() {
     onTeleportMap: (mapId) => engine?.teleportToMap(mapId),
     onGoalNavigate: () => {
       const g = getGoalStatus(save, engine?.currentMapId || 'angel_city');
-      engine?.autoNavigateToTarget(g.targetMapId, g.targetX, g.targetY);
+      if (g.npcId) {
+        engine?.autoNavigateToNpc(g.npcId);
+      } else {
+        engine?.autoNavigateToTarget(g.targetMapId, g.targetX, g.targetY);
+      }
+    },
+    onCallFriends: () => {
+      const rc = save.roomCode || 'ANGEL-01';
+      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(rc)}`;
+      navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+      ui.addChatMessage('system', '連線', `已複製房間邀請連結（房號 ${rc}）！貼給朋友一齊推倒波利王！`);
+      ui.showGoldMarquee(`已複製邀請連結（房號 ${rc}），快叫朋友幫推！`);
+    },
+    onReplayScene: (sceneId) => {
+      const scene = STORY_SCENES[sceneId];
+      if (!scene) return;
+      ui.closeModal();
+      cutscene?.play(scene);
     },
     onSendChat: (text) => {
       engine?.showPlayerChat(text);
       ui.addChatMessage('normal', save.name, text);
       network?.sendChat(save.name, text);
     },
-    onSendEmote: (icon) => {
-      engine?.showPlayerEmote(icon);
+    onSendEmote: (emoteId) => {
+      engine?.showPlayerEmote(emoteId);
       network?.sendState(engine.getNetworkState());
     },
     onStartForge: (useProtect) => triggerForge(useProtect),
@@ -269,7 +368,7 @@ async function bootstrap() {
       const res = salvageCommonAndWeak(save);
       persistSave(save);
       engine?.syncFromSave(false);
-      ui.addChatMessage('system', '背囊', res.count > 0 ? `已分解 ${res.count} 件裝備，獲 ${res.totalGold} 金幣${res.totalPetExp ? ` ＋ 寵物經驗 ${res.totalPetExp}` : ''}` : '冇可分解嘅低階裝備');
+      ui.addChatMessage('system', '背囊', res.count > 0 ? `已分解 ${res.count} 件裝備，獲 ${res.totalGold} 金幣${res.totalPetExp ? ` ＋ 小翼經驗 ${res.totalPetExp}` : ''}` : '冇可分解嘅低階裝備');
     },
     onClaimBounty: (taskId) => {
       const t = save.daily?.tasks?.find((x) => x.id === taskId);
@@ -291,6 +390,7 @@ async function bootstrap() {
       audio.playLevelUp();
       persistSave(save);
       ui.showBroadcast(`${save.name} 完成每日誓約懸賞，獲得【天使聖印】(${save.angelSeals}/${REQUIRED_SEALS})！`);
+      if (save.angelSeals >= REQUIRED_SEALS) triggerSunsetCh5();
       ui.updateHud(engine.getHudSnapshot(), save);
     },
     onStartTower: (floor) => {
@@ -332,18 +432,36 @@ async function bootstrap() {
           save.lv += 1;
         }
       }
-      if (save.lv >= 12 && !save.pet.unlocked) save.pet.unlocked = true;
+      if (save.lv >= 12 && !save.pet.unlocked) triggerPetRescue();
       persistSave(save);
       engine?.syncFromSave(true);
-      maybeTriggerAdvancement20();
+      triggerAdvancement20();
+      triggerTruthCh4();
       ui.addChatMessage('system', '離線結算', `已領取 ${rw.minutes} 分鐘 0.5x 離線收益！`);
     },
     onResetProgress: () => {
-      const fresh = purgeAllSaveData();
+      purgeAllSaveData();
       window.location.reload();
-      return fresh;
     },
   });
+
+  cutscene = new CutsceneEngine(
+    uiRoot.querySelector('#avg-layer'),
+    uiRoot.querySelector('#side-toast-layer'),
+    assets,
+    audio,
+    {
+      getPlayerClassId: () => save.classId,
+      isUiBusy: () => Boolean(ui.activeModal || ui.forgeBusy),
+      onDialogueActive: (flag) => engine?.setDialogueActive(flag),
+      onUnlockCg: (key) => unlockCg(key),
+      onSceneComplete: (sceneId) => {
+        markDone(sceneId);
+        ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
+      },
+    },
+  );
+  ui.setCutscene(cutscene);
 
   engine = new GameEngine(canvas, assets, audio, {
     onHudUpdate: (hud) => ui.updateHud(hud, save),
@@ -351,27 +469,97 @@ async function bootstrap() {
     onSaveNeeded: () => persistSave(save),
     onSystemMsg: (msg) => ui.addChatMessage('system', '系統', msg),
     onBroadcastLocal: (msg) => { ui.showBroadcast(msg); network?.sendBroadcast(msg); },
+    onChestSpawn: () => ui.showGoldMarquee('稀有【彩虹寶箱波利】出現！限時 25 秒捕獲必掉防爆卷！'),
     onOpenWorldMap: () => ui.openModal('world_map'),
     onOpenBag: () => ui.openModal('bag'),
     onOpenMonument: () => ui.openModal('monument'),
     onFocusChat: () => ui.focusChat(),
     getNpcMarker: (npcId) => getNpcQuestMarker(npcId, save),
     onNpcInteract: (npcId) => {
-      if (npcId === 'blacksmith') { ui.openModal('forge'); return; }
-      if (npcId === 'sebas' && save.lv >= 20 && !save.storyFlags?.adv20Done) {
-        maybeTriggerAdvancement20();
+      if (npcId === 'blacksmith') {
+        if (!hasDone('ch1_afuk')) {
+          markDone('ch1_afuk');
+          cutscene.play(STORY_SCENES.ch1_afuk, {
+            onComplete: () => {
+              save.stones = (save.stones || 0) + 5;
+              persistSave(save);
+              engine.syncFromSave(false);
+              ui.addChatMessage('system', '劇情獎勵', '鐵匠阿福免費贈送「祝福強化石 ×5」！快衝上 +3 吧！');
+              ui.openModal('forge');
+            },
+          });
+          return;
+        }
+        if ((save.enhance || 0) >= 3 && !hasDone('ch1_plus3')) {
+          markDone('ch1_plus3');
+          cutscene.play(STORY_SCENES.ch1_plus3);
+          return;
+        }
+        ui.openModal('forge');
+        return;
+      }
+      if (npcId === 'sebas') {
+        if (save.lv >= 20 && save.story.killedWolf && !hasDone('ch2_adv20')) {
+          triggerAdvancement20();
+          return;
+        }
+        ui.openModal('monument');
         return;
       }
       if (npcId === 'lilith') {
-        ui.showAvgScene(STORY_SCENES.opening);
-      } else {
-        ui.openModal('monument');
+        cutscene.play(STORY_SCENES.prologue);
       }
     },
     onMobKilled: (mobType) => {
       save.totalKills = (save.totalKills || 0) + 1;
       save.bestiary[mobType] = (save.bestiary[mobType] || 0) + 1;
       bumpBounty('kill_mobs', 1);
+
+      // 第一章草原魔力殘片（0/3）
+      if ((mobType === 'slime' || mobType === 'rabbit') && hasDone('ch1_plus3') && (save.story.prairieShards || 0) < 3) {
+        save.story.prairieShards = (save.story.prairieShards || 0) + 1;
+        ui.addChatMessage('system', '主線收集', `拾取「草原魔力殘片」(${save.story.prairieShards}/3)`);
+        if (save.story.prairieShards >= 3 && save.lv >= 10 && !hasDone('ch1_lv10')) {
+          markDone('ch1_lv10');
+          engine.portalBurstFx();
+          cutscene.enqueue(STORY_SCENES.ch1_lv10, { delayMs: 500 });
+        }
+      }
+      // 第二章翡翠迷霧森林收編小翼
+      if (mobType === 'mushroom' && save.lv >= 12 && !save.pet.unlocked && !hasDone('ch2_pet')) {
+        triggerPetRescue();
+      }
+      // 第二章翡翠巨狼精英
+      if (mobType === 'wolf' && !save.story.killedWolf) {
+        save.story.killedWolf = true;
+        if (save.lv >= 20 && !hasDone('ch2_adv20')) {
+          cutscene.showSideToast({
+            speaker: 'sebas',
+            name: '賽巴斯',
+            badge: '一轉就緒',
+            text: '討伐翡翠巨狼完成！快回天使城廣場搵我進行一轉儀式吧！',
+          });
+        }
+      }
+      // 第三章珊瑚巨蟹精英＋古代石碑回音
+      if (mobType === 'crab') {
+        save.story.killedCrab = true;
+        if (!hasDone('ch3_tablet')) {
+          markDone('ch3_tablet');
+          cutscene.enqueue(STORY_SCENES.ch3_tablet, { delayMs: 500 });
+        }
+      }
+      // 第四章紫晶飛龍精英＋真相壁畫
+      if (mobType === 'wyvern') {
+        save.story.killedWyvern = true;
+        if (save.lv >= 40) triggerTruthCh4();
+      }
+      // 第五章遺跡石像鬼精英＋夕陽送行
+      if (mobType === 'gargoyle') {
+        save.story.killedGargoyle = true;
+        triggerSunsetCh5();
+      }
+
       persistSave(save);
     },
     onGearDropped: ({ lv, rarity }) => {
@@ -388,27 +576,67 @@ async function bootstrap() {
       const msg = `${save.name} 獲得了【天使聖印】(${total}/${REQUIRED_SEALS})！`;
       ui.showBroadcast(msg);
       network?.sendBroadcast(msg);
+      triggerSunsetCh5();
     },
     onLevelUp: (lv) => {
-      if (lv >= 12 && !save.pet.unlocked) {
-        save.pet.unlocked = true;
-        ui.addChatMessage('system', '寵物', '恭喜升上 Lv.12！跟尾寵物【迷你波利】已加入冒險！');
+      if (lv >= 5 && !save.story.lv5ToastShown) {
+        save.story.lv5ToastShown = true;
+        cutscene.showSideToast({
+          speaker: 'lilith',
+          name: '莉莉絲',
+          badge: '技2 解鎖',
+          text: '恭喜升上 Lv.5！第 2 招華麗職業技能已解鎖！',
+        });
       }
-      if (lv === 40) {
-        ui.showBroadcast(`${save.name} 突破 Lv.40 完成二轉，周身星光粒子光環已解鎖！`);
+      if (lv >= 10 && (save.story.prairieShards || 0) >= 3 && !hasDone('ch1_lv10')) {
+        markDone('ch1_lv10');
+        engine.portalBurstFx();
+        cutscene.enqueue(STORY_SCENES.ch1_lv10, { delayMs: 500 });
       }
-      maybeTriggerAdvancement20();
+      if (lv >= 12 && !save.pet.unlocked && engine.currentMapId !== 'emerald_forest') {
+        triggerPetRescue();
+      }
+      if (lv === 20 && save.story.killedWolf && !hasDone('ch2_adv20')) {
+        cutscene.showSideToast({
+          speaker: 'sebas',
+          name: '賽巴斯',
+          badge: '一轉就緒',
+          text: '已達 Lv.20！快返天使城搵我展開旋轉金陣與奧義吧！',
+        });
+      }
+      if (lv >= 40) {
+        if (save.story.killedWyvern) {
+          triggerTruthCh4();
+        } else if (lv === 40) {
+          ui.showBroadcast(`${save.name} 突破 Lv.40 完成二轉，周身星光粒子光環已解鎖！`);
+        }
+      }
       persistSave(save);
     },
     onHitBoss: (dmg) => network?.damageBoss(dmg),
     onBossRespawnReady: () => network?.resetBoss(),
+    onBossApproach: () => {
+      if (!hasDone('ch6_boss_intro')) {
+        markDone('ch6_boss_intro');
+        cutscene.enqueue(STORY_SCENES.ch6_boss_intro, { delayMs: 250 });
+      }
+    },
+    onBossHalfHp: () => {
+      cutscene.showSideToast({
+        speaker: 'xiaoyi',
+        name: '小翼',
+        badge: '誓言庇護',
+        text: '噗扭！已為全隊回復 30% HP 並提升 25% 攻擊力（10 秒）！',
+        duration: 5000,
+      });
+    },
     onBossDefeated: () => {
       save.bestiary.angel_king = (save.bestiary.angel_king || 0) + 1;
       const msg = `${save.name} 成功討伐【真．黃金熾天使波利王】！`;
       ui.showBroadcast(msg);
       network?.sendBroadcast(msg);
       persistSave(save);
-      maybeTriggerAwakening();
+      triggerAwakening();
     },
     onTowerClear: (fDef) => {
       if (fDef.floor > (save.tower?.highestCleared || 0)) {
@@ -430,6 +658,14 @@ async function bootstrap() {
     },
     onMapChanged: (mapId) => {
       if (MAPS[mapId]) ui.addChatMessage('system', '傳送', `已進入 ${MAPS[mapId].name}`);
+      if (mapId === 'emerald_forest' && !hasDone('ch2_enter')) {
+        markDone('ch2_enter');
+        cutscene.enqueue(STORY_SCENES.ch2_enter, { delayMs: 500 });
+      }
+      if (mapId === 'coral_bay' && !hasDone('ch3_enter')) {
+        markDone('ch3_enter');
+        cutscene.enqueue(STORY_SCENES.ch3_enter, { delayMs: 500 });
+      }
     },
   });
 

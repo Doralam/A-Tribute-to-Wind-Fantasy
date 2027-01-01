@@ -1,8 +1,9 @@
 /**
- * src/engine.js — V2.0
- * 2.5D 渲染引擎：6 大獨立地圖＋魔法傳送陣、真實地形碰撞（拓寬拱門/石階、小溪石橋）、
- * 嚴格 0.5x 內掛經驗懲罰、紅圈預警完美閃避、60s 彩虹寶箱波利、
- * 迷你波利寵物、三轉與 +10 熾天使之翼光效、30 層祭風試煉塔副本、Lv.60 世界王三大招。
+ * src/engine.js — V2.2《天使風色幻想：天空的最後誓言》
+ * 2.5D 渲染引擎：6 大獨立地圖專屬環境粒子（櫻花、螢火蟲+霧、彩泡、星塵、夕陽火星、紫金雷光/金羽雨）、
+ * 嚴格防卡邊碰撞（花槽、石牆、樹叢、斜向小溪與石橋）、Soft Separation 柔和排斥、
+ * 零對空氣放招防呆＋全職業多層次法術彈道 VFX、紅圈預警完美閃避、
+ * 英雄碑實圖渲染、NPC 距離裁剪、小翼純白波利寵物、Boss 50% 誓言庇護與慢動作擊破。
  */
 
 import { CLASSES, MOBS, MAPS, MAP_ORDER } from './assetManifest.js';
@@ -25,7 +26,7 @@ export const FOREST_POOL_OBSTACLE = { cx: 740, cy: 330, rx: 300, ry: 115 };
 export const HERO_MONUMENT_POS = { x: 430, y: 565 };
 export const PLAYER_SPAWN = { x: 735, y: 765 };
 export const BLACKSMITH_POS = { x: STORY_NPCS.blacksmith.x, y: STORY_NPCS.blacksmith.y };
-export const BRIDGE_CENTER = { x: 1820, y: 605 };
+export const BRIDGE_CENTER = { x: 1815, y: 620 };
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -36,11 +37,11 @@ function dist(ax, ay, bx, by) {
 }
 
 function brookCenterY(x) {
-  return 640 - (x - 1500) * 0.15;
+  return 715 - (x - 1450) * 0.275;
 }
 
 function isOnStoneBridge(x, y) {
-  return x >= 1720 && x <= 1920 && y >= 505 && y <= 715;
+  return x >= 1735 && x <= 1895 && y >= 535 && y <= 705;
 }
 
 function segmentCrossesEllipse(ax, ay, bx, by, cx, cy, rx, ry) {
@@ -137,7 +138,7 @@ export class GameEngine {
       petX: PLAYER_SPAWN.x - 42,
       petY: PLAYER_SPAWN.y - 10,
       equipped: null,
-      pet: { unlocked: false, lv: 1, exp: 0, expMax: 80 },
+      pet: { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 },
     };
 
     this.saveRef = null;
@@ -152,6 +153,7 @@ export class GameEngine {
 
     this.autoBot = false;
     this.selectedTargetId = null;
+    this.pendingSkillIdx = null;
     this.engagedEliteId = null;
     this.remotePlayers = new Map();
 
@@ -164,14 +166,22 @@ export class GameEngine {
       respawnAt: 0,
       contributed: false,
     };
+    this.bossHalfTriggered = false;
+    this.bossIntroShown = false;
+    this.oathBuffTimer = 0;
+    this.slowMoTimer = 0;
 
     this.chestTimer = 38; // 首次較快遇到驚喜，之後每 60s
     this.telegraphs = [];
     this.drops = [];
     this.floatingTexts = [];
     this.vfxList = [];
+    this.projectiles = [];
+    this.hitParticles = [];
     this.ambientParticles = [];
+    this.mistPuffs = [];
     this.fountainGlints = [];
+    this.portalBurst = null;
     this.nextDropId = 1;
     this.nextMobUid = 1;
     this.netSyncAccum = 0;
@@ -456,6 +466,7 @@ export class GameEngine {
       autoBot: this.autoBot,
       sitting: p.action === 'sit',
       perfectDodgeSec: Math.max(0, p.perfectDodgeTimer),
+      oathBuffSec: Math.max(0, this.oathBuffTimer),
       skillCooldowns: [...p.skillCooldowns],
       skillMaxCooldowns: [...p.skillMaxCooldowns],
       bossBar: activeBossBar,
@@ -481,6 +492,16 @@ export class GameEngine {
     return c;
   }
 
+  portalBurstFx() {
+    const portal = (MAPS[this.currentMapId]?.portals || [])[0];
+    if (!portal) return;
+    this.portalBurst = { x: portal.x, y: portal.y, age: 0, life: 1.8 };
+    this._spawnVfx('holy_burst', portal.x, portal.y, '#7ae8ff', 140);
+    this._spawnHitParticles(portal.x, portal.y - 16, '#9be8ff', 22);
+    this._shake(0.25, 4);
+    this.audio?.playLevelUp?.();
+  }
+
   // ----- 地圖載入、傳送與試煉塔 -----
   _showMapBanner(title, sub) {
     this.mapBannerText = title;
@@ -493,7 +514,10 @@ export class GameEngine {
     this.telegraphs = [];
     this.drops = [];
     this.vfxList = [];
+    this.projectiles = [];
+    this.hitParticles = [];
     this.selectedTargetId = null;
+    this.pendingSkillIdx = null;
     this.engagedEliteId = null;
     this.chestTimer = mapId === 'angel_city' ? 42 : 34;
 
@@ -520,6 +544,8 @@ export class GameEngine {
         facing: Math.random() < 0.5 ? -1 : 1,
         hopPhase: Math.random() * Math.PI * 2,
         hurtFlash: 0,
+        knockX: 0,
+        knockY: 0,
         aggro: false,
         atkTimer: 1.2 + Math.random() * 0.8,
         telegraphCd: 3.5 + Math.random() * 3,
@@ -556,19 +582,45 @@ export class GameEngine {
 
   _initAmbientParticles(kind) {
     this.ambientParticles = [];
-    const count = kind === 'sakura' ? 38 : 30;
+    this.mistPuffs = [];
+    const bubblePalette = ['rgba(180,244,255,0.72)', 'rgba(255,204,232,0.68)', 'rgba(210,255,210,0.68)', 'rgba(214,204,255,0.68)'];
+    const count = kind === 'sakura' ? 42 : kind === 'holy' ? 40 : 34;
     for (let i = 0; i < count; i++) {
       this.ambientParticles.push({
         kind,
         x: kind === 'sakura' ? Math.random() * 1350 : Math.random() * WORLD_W,
         y: Math.random() * WORLD_H,
-        vx: kind === 'sakura' ? 10 + Math.random() * 14 : (Math.random() - 0.5) * 20,
-        vy: kind === 'sakura' ? 14 + Math.random() * 18 : kind === 'bubble' || kind === 'ember' || kind === 'holy' ? -(14 + Math.random() * 20) : (Math.random() - 0.5) * 14,
-        size: 2.5 + Math.random() * 3.8,
+        vx: kind === 'sakura' ? 12 + Math.random() * 16 : kind === 'holy' ? (Math.random() - 0.5) * 26 : (Math.random() - 0.5) * 22,
+        vy:
+          kind === 'sakura' ? 16 + Math.random() * 18
+            : kind === 'bubble' ? -(22 + Math.random() * 24)
+              : kind === 'ember' ? -(26 + Math.random() * 28)
+                : kind === 'holy' ? (16 + Math.random() * 22)
+                  : (Math.random() - 0.5) * 16,
+        size: kind === 'bubble' ? 3.5 + Math.random() * 5.2 : 2.8 + Math.random() * 4.2,
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 2,
+        vrot: (Math.random() - 0.5) * 2.4,
         phase: Math.random() * Math.PI * 2,
+        color: kind === 'bubble'
+          ? bubblePalette[i % bubblePalette.length]
+          : kind === 'crystal'
+            ? (i % 2 === 0 ? 'rgba(188, 224, 255, 0.88)' : 'rgba(218, 178, 255, 0.88)')
+            : kind === 'ember'
+              ? (i % 2 === 0 ? 'rgba(255, 172, 86, 0.88)' : 'rgba(255, 118, 68, 0.84)')
+              : '',
       });
+    }
+    if (kind === 'firefly') {
+      for (let i = 0; i < 8; i++) {
+        this.mistPuffs.push({
+          x: Math.random() * WORLD_W,
+          y: 260 + Math.random() * 680,
+          rx: 180 + Math.random() * 140,
+          ry: 55 + Math.random() * 40,
+          vx: 10 + Math.random() * 12,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
     }
     this.fountainGlints = [];
     for (let i = 0; i < 16; i++) {
@@ -589,6 +641,7 @@ export class GameEngine {
     this.pendingSwitch = { mapId, spawnPos, opts };
     this.transitionPhase = 'out';
     this.portalCooldown = 1.6;
+    this.pendingSkillIdx = null;
     this.keys.clear();
   }
 
@@ -730,20 +783,42 @@ export class GameEngine {
         if (nx < 415 && ny < 355) nx = 415;
       }
 
-      // 廣場東側牆壁與拓寬通道（拱門 y∈[260,445]、石階 y∈[695,970]）
-      if (nx > 1250 && nx < 1395) {
-        if (ny > 445 && ny < 695) {
-          nx = Math.abs(nx - 1250) < Math.abs(nx - 1395) ? 1250 : 1395;
+      // 封實東側花槽與石牆欄杆（x∈[1235..1445], y∈[435..690]）
+      if (nx > 1235 && nx < 1445) {
+        if (ny > 435 && ny < 690) {
+          const dLeft = Math.abs(nx - 1235);
+          const dRight = Math.abs(nx - 1445);
+          const dTop = Math.abs(ny - 435);
+          const dBot = Math.abs(ny - 690);
+          const minD = Math.min(dLeft, dRight, dTop, dBot);
+          if (minD === dLeft) nx = 1235;
+          else if (minD === dRight) nx = 1445;
+          else if (minD === dTop) ny = 435;
+          else ny = 690;
         }
         if (ny < 260) ny = 260;
       }
 
-      if (nx >= 1395 && ny < 165) ny = 165;
+      // 封實東側懸崖樹叢（x∈[1395..1645], y∈[475..650]）
+      if (nx > 1395 && nx < 1645 && ny > 475 && ny < 650) {
+        const dTop = Math.abs(ny - 475);
+        const dBot = Math.abs(ny - 650);
+        const dRight = Math.abs(nx - 1645);
+        const minD = Math.min(dTop, dBot, dRight);
+        if (minD === dTop) ny = 475;
+        else if (minD === dBot) ny = 650;
+        else nx = 1645;
+      }
 
-      // 草原小溪與木欄杆碰撞阻擋（只留拱形石橋 x∈[1720..1920], y∈[505..715] 過河）
-      if (nx >= 1495 && nx <= 2010 && !isOnStoneBridge(nx, ny)) {
+      // 封實北側懸崖樹林（x∈[1220..1495], y < 235）
+      if (nx > 1220 && nx < 1495 && ny < 235) ny = 235;
+
+      if (nx >= 1395 && ny < 175) ny = 175;
+
+      // 草原斜向小溪嚴格禁入（只留石橋 x∈[1735..1895], y∈[535..705] 通行）
+      if (nx >= 1435 && nx <= 2020 && !isOnStoneBridge(nx, ny)) {
         const cy = brookCenterY(nx);
-        const halfW = 50;
+        const halfW = 68;
         if (Math.abs(ny - cy) < halfW) {
           ny = ny < cy ? cy - halfW : cy + halfW;
         }
@@ -806,23 +881,23 @@ export class GameEngine {
     const pts = [];
 
     if (this.currentMapId === 'angel_city') {
-      const fromPlaza = fromX < 1295;
-      const toPlaza = dest.x < 1295;
+      const fromPlaza = fromX < 1265;
+      const toPlaza = dest.x < 1265;
       if (fromPlaza !== toPlaza) {
-        const useNorth = fromY < 570 && dest.y < 590;
+        const useNorth = fromY < 560 && dest.y < 590;
         if (fromPlaza) {
-          pts.push(useNorth ? { x: 1185, y: 355 } : { x: 1135, y: 805 });
-          pts.push(useNorth ? { x: 1435, y: 350 } : { x: 1425, y: 845 });
+          pts.push(useNorth ? { x: 1185, y: 350 } : { x: 1135, y: 805 });
+          pts.push(useNorth ? { x: 1480, y: 355 } : { x: 1470, y: 830 });
         } else {
-          pts.push(useNorth ? { x: 1435, y: 350 } : { x: 1425, y: 845 });
-          pts.push(useNorth ? { x: 1185, y: 355 } : { x: 1135, y: 805 });
+          pts.push(useNorth ? { x: 1480, y: 355 } : { x: 1470, y: 830 });
+          pts.push(useNorth ? { x: 1185, y: 350 } : { x: 1135, y: 805 });
         }
-      } else if (fromX >= 1480 && dest.x >= 1480) {
+      } else if (fromX >= 1435 && dest.x >= 1435) {
         const fromNorth = fromY < brookCenterY(fromX);
         const toNorth = dest.y < brookCenterY(dest.x);
         if (fromNorth !== toNorth) {
-          pts.push({ x: BRIDGE_CENTER.x, y: fromNorth ? 535 : 685 });
-          pts.push({ x: BRIDGE_CENTER.x, y: toNorth ? 535 : 685 });
+          pts.push({ x: BRIDGE_CENTER.x, y: fromNorth ? 520 : 715 });
+          pts.push({ x: BRIDGE_CENTER.x, y: toNorth ? 520 : 715 });
         }
       }
     }
@@ -856,6 +931,7 @@ export class GameEngine {
     }
     this.autoBot = false;
     this.selectedTargetId = null;
+    this.pendingSkillIdx = null;
     if (mapId !== this.currentMapId) {
       this.pathQueue = [];
       this.pathOnArrive = null;
@@ -896,8 +972,9 @@ export class GameEngine {
 
     // 點擊天使城 NPC 或英雄碑
     if (this.currentMapId === 'angel_city' && !this.towerState?.active) {
-      if (dist(world.x, world.y, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y - 25) < 62) {
+      if (dist(world.x, world.y, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y - 45) < 70) {
         this.audio?.playClick?.();
+        this.pendingSkillIdx = null;
         if (dist(this.player.x, this.player.y, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y) < 165) {
           this.cb.onOpenMonument?.();
         } else {
@@ -912,6 +989,7 @@ export class GameEngine {
         const npc = STORY_NPCS[npcId];
         if (dist(world.x, world.y, npc.x, npc.y - 36) < 58) {
           this.audio?.playClick?.();
+          this.pendingSkillIdx = null;
           if (dist(this.player.x, this.player.y, npc.x, npc.y) < 170) {
             this.cb.onNpcInteract?.(npcId);
           } else {
@@ -926,6 +1004,7 @@ export class GameEngine {
     const clickedEnemy = this._pickEnemyAt(world.x, world.y);
     if (clickedEnemy) {
       this.selectedTargetId = clickedEnemy.id;
+      this.pendingSkillIdx = null;
       this.pathQueue = [];
       this.pathOnArrive = null;
       if (this.player.action === 'sit') this.player.action = 'idle';
@@ -940,6 +1019,7 @@ export class GameEngine {
     // 點擊地面移動（取消自動尋路與坐下）
     const dest = this.constrainPosition(world.x, world.y);
     this.selectedTargetId = null;
+    this.pendingSkillIdx = null;
     this.pathOnArrive = null;
     this.pathQueue = this._buildWaypoints(this.player.x, this.player.y, dest.x, dest.y);
     this.player.targetX = this.pathQueue[0].x;
@@ -980,6 +1060,7 @@ export class GameEngine {
   toggleSit() {
     this.audio?.unlock?.();
     this.audio?.playClick?.();
+    this.pendingSkillIdx = null;
     if (this.player.action === 'sit') {
       this.player.action = 'idle';
     } else {
@@ -1010,7 +1091,7 @@ export class GameEngine {
     return true;
   }
 
-  useSkill(idx) {
+  useSkill(idx, fromPending = false) {
     this.audio?.unlock?.();
     const cls = CLASSES[this.player.classId] || CLASSES.maid;
     const sk = cls.skills[idx];
@@ -1025,14 +1106,42 @@ export class GameEngine {
       return false;
     }
 
-    const target = this._findBestTarget(sk.aoeRadius + 110);
+    // 安全區防呆：絕不扣 MP、絕不觸發冷卻
+    if (!this.towerState?.active && isInPlazaSafe(this.currentMapId, this.player.x)) {
+      this._spawnFloatingText(this.player.x, this.player.y - 92, '安全區無法施法', '#ffe285', 1.0);
+      return false;
+    }
+
+    const aliveEnemies = this._getAliveEnemies();
+    if (aliveEnemies.length === 0) {
+      this._spawnFloatingText(this.player.x, this.player.y - 92, '附近無可攻擊目標', '#c6d9f5', 0.96);
+      return false;
+    }
+
+    // 找出鎖定目標或地圖內最近怪物
+    const target = this._findBestTarget(9999);
+    if (!target) return false;
+    const castRange = Math.max(this.player.range, sk.aoeRadius) + (target.id === 'boss_angel_king' ? 75 : 35);
+    if (dist(this.player.x, this.player.y, target.x, target.y) > castRange) {
+      this.selectedTargetId = target.id;
+      this.pendingSkillIdx = idx;
+      this.pathQueue = [];
+      this.pathOnArrive = null;
+      if (this.player.action === 'sit') this.player.action = 'idle';
+      if (!fromPending) {
+        this._spawnFloatingText(this.player.x, this.player.y - 94, '鎖定目標・自動接近施放', '#9be8ff', 0.92);
+      }
+      return false;
+    }
+
+    this.pendingSkillIdx = null;
     this.player.mp -= sk.mpCost;
     this.player.skillCooldowns[idx] = sk.cooldown;
     this.player.skillMaxCooldowns[idx] = sk.cooldown;
     if (this.player.action === 'sit') this.player.action = 'idle';
 
-    const tx = target ? target.x : this.player.x + this.player.facing * 95;
-    const ty = target ? target.y : this.player.y;
+    const tx = target.x;
+    const ty = target.y;
     const dx = tx - this.player.x;
     const dy = ty - this.player.y;
     const d = Math.hypot(dx, dy) || 1;
@@ -1044,10 +1153,24 @@ export class GameEngine {
 
     this.audio?.playSkill?.(sk.vfxType);
     const vfxColor = idx === 2 ? '#ffe169' : idx === 1 ? '#d59cff' : '#7ae8ff';
-    this._spawnVfx(sk.vfxType, tx, ty, vfxColor, sk.aoeRadius);
+
+    // 遠程法師／雙槍發射清晰拖尾飛彈
+    if (this.player.classId === 'mage' && (sk.vfxType === 'magic_star' || idx === 0)) {
+      this._spawnProjectile({ kind: 'star_missile', x: this.player.x + this.player.facing * 20, y: this.player.y - 44, tx, ty: ty - 28, speed: 640, color: '#9cf4ff', radius: 11 });
+    } else if (this.player.classId === 'gunner') {
+      const shots = idx === 0 ? 2 : 3;
+      for (let i = 0; i < shots; i++) {
+        this._spawnProjectile({ kind: 'bullet', x: this.player.x + this.player.facing * 22, y: this.player.y - 42 + (i - 1) * 7, tx: tx + (i - 1) * 12, ty: ty - 26, speed: 920, color: idx === 2 ? '#ffe475' : '#9eeeff', radius: 6 });
+      }
+    }
+
+    this._spawnVfx(sk.vfxType, tx, ty, vfxColor, sk.aoeRadius, this.player.facing);
+    this._spawnHitParticles(tx, ty - 24, vfxColor, idx === 2 ? 24 : 14);
     if (idx === 2) {
-      this.screenFlash = 0.28;
-      this._shake(0.24, 7);
+      this.screenFlash = 0.32;
+      this._shake(0.28, 7.5);
+    } else {
+      this._shake(0.12, 3.2);
     }
 
     // 二轉 Lv.40+ 技能傷害與範圍強化
@@ -1072,10 +1195,25 @@ export class GameEngine {
   spaceAction() {
     this.audio?.unlock?.();
     if (this._tryManualPickup()) return;
-    const target = this._findBestTarget(this.player.range + 90);
-    if (target) {
-      this.selectedTargetId = target.id;
+    if (!this.towerState?.active && isInPlazaSafe(this.currentMapId, this.player.x)) {
+      this._spawnFloatingText(this.player.x, this.player.y - 92, '安全區無法攻擊', '#ffe285', 0.96);
+      return;
+    }
+    const target = this._findBestTarget(9999);
+    if (!target) {
+      this._spawnFloatingText(this.player.x, this.player.y - 92, '附近無可攻擊目標', '#c6d9f5', 0.95);
+      return;
+    }
+    this.selectedTargetId = target.id;
+    const effRange = this.player.range + (target.id === 'boss_angel_king' ? 72 : 26);
+    if (dist(this.player.x, this.player.y, target.x, target.y) <= effRange) {
+      this.pendingSkillIdx = null;
       this._basicAttack(target);
+    } else {
+      this.pendingSkillIdx = 'basic';
+      this.pathQueue = [];
+      this.pathOnArrive = null;
+      this._spawnFloatingText(this.player.x, this.player.y - 94, '自動接近目標', '#9be8ff', 0.9);
     }
   }
 
@@ -1128,18 +1266,36 @@ export class GameEngine {
     if (this.player.action === 'sit') this.player.action = 'idle';
 
     this.audio?.playAttack?.(this.player.classId);
-    this._spawnVfx(this.player.classId === 'mage' ? 'magic_star' : 'slash_cyan', target.x, target.y - 24, '#e6f9ff', 42);
+    if (this.player.classId === 'mage') {
+      this._spawnProjectile({ kind: 'star_missile', x: this.player.x + this.player.facing * 20, y: this.player.y - 44, tx: target.x, ty: target.y - 26, speed: 580, color: '#8ef0ff', radius: 9 });
+      this._spawnVfx('magic_star', target.x, target.y - 24, '#c4f7ff', 48, this.player.facing);
+    } else if (this.player.classId === 'gunner') {
+      this._spawnProjectile({ kind: 'bullet', x: this.player.x + this.player.facing * 22, y: this.player.y - 42, tx: target.x, ty: target.y - 24, speed: 940, color: '#ffe594', radius: 5 });
+      this._spawnVfx('slash_gold', target.x, target.y - 24, '#fff0b3', 38, this.player.facing);
+    } else {
+      this._spawnVfx(this.player.classId === 'knight' || this.player.classId === 'butler' ? 'slash_gold' : 'slash_cyan', target.x, target.y - 24, '#e6f9ff', 54, this.player.facing);
+    }
+    this._spawnHitParticles(target.x, target.y - 24, '#d9f7ff', 8);
     this._dealDamageToEnemy(target, 1.0, 0);
   }
 
   _dealDamageToEnemy(enemy, dmgMult, bonusCrit = 0) {
     const p = this.player;
     const perfectMul = p.perfectDodgeTimer > 0 ? 2.0 : 1.0;
+    const oathMul = this.oathBuffTimer > 0 ? 1.25 : 1.0;
     const isCrit = p.perfectDodgeTimer > 0 || Math.random() < Math.min(0.95, p.crit + bonusCrit);
     const variance = 0.9 + Math.random() * 0.2;
-    const raw = Math.max(8, Math.round(p.atk * dmgMult * variance * (isCrit ? 1.85 : 1.0) * (perfectMul > 1 ? 1.25 : 1.0)));
+    const raw = Math.max(8, Math.round(p.atk * dmgMult * variance * oathMul * (isCrit ? 1.85 : 1.0) * (perfectMul > 1 ? 1.25 : 1.0)));
 
-    enemy.hurtFlash = 0.16;
+    enemy.hurtFlash = 0.2;
+    if (enemy.id !== 'boss_angel_king') {
+      const dx = enemy.x - p.x;
+      const dy = enemy.y - p.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const kb = isCrit ? 16 : 9;
+      enemy.knockX = (dx / d) * kb;
+      enemy.knockY = (dy / d) * kb * 0.55;
+    }
     if (enemy.isElite || enemy.id === 'boss_angel_king') {
       this.engagedEliteId = enemy.id;
     }
@@ -1147,19 +1303,34 @@ export class GameEngine {
     this.audio?.playHit?.(isCrit);
     this._spawnFloatingText(
       enemy.x + (Math.random() - 0.5) * 28,
-      enemy.y - (enemy.id === 'boss_angel_king' ? 120 : 62),
+      enemy.y - (enemy.id === 'boss_angel_king' ? 128 : 68),
       isCrit ? `CRIT ${raw}!` : `${raw}`,
       isCrit ? '#ffd954' : '#ffffff',
-      isCrit ? 1.38 : 1.0,
+      isCrit ? 1.48 : 1.12,
     );
 
-    if (isCrit) this._shake(0.12, 4.5);
+    if (isCrit) this._shake(0.14, 4.8);
 
     if (enemy.id === 'boss_angel_king') {
       this.bossShared.contributed = true;
       this.cb.onHitBoss?.(raw);
       enemy.hp = Math.max(0, enemy.hp - raw);
       this.bossShared.hp = Math.max(0, this.bossShared.hp - raw);
+
+      // Boss 跌破 50% 血量：羽翼風暴預警＋小翼「噗扭！」全隊回血 30%＋10s 攻擊 +25%
+      if (this.bossShared.hp > 0 && this.bossShared.hp <= this.bossShared.maxHp * 0.5 && !this.bossHalfTriggered) {
+        this.bossHalfTriggered = true;
+        this._spawnTelegraph({ kind: 'circle', x: enemy.x, y: enemy.y, radius: 195, duration: 1.5, dmg: 450, ownerId: enemy.id });
+        const healAmt = Math.round(p.maxHp * 0.3);
+        p.hp = Math.min(p.maxHp, p.hp + healAmt);
+        this.oathBuffTimer = 10;
+        this.screenFlash = 0.36;
+        this._shake(0.28, 6);
+        this._spawnVfx('holy_burst', p.x, p.y, '#ffe97d', 135);
+        this._spawnFloatingText(p.x, p.y - 122, `+${healAmt} HP 誓言庇護!`, '#ffe97d', 1.25);
+        this.cb.onBossHalfHp?.();
+      }
+
       if (this.bossShared.hp <= 0 && this.bossShared.alive) {
         this._handleBossDefeat();
       }
@@ -1255,21 +1426,26 @@ export class GameEngine {
       this.boss.hp = 0;
     }
     this.telegraphs = [];
+    this.slowMoTimer = 0.7;
     this.audio?.playBossDefeat?.();
-    this._shake(0.45, 9);
-    this.screenFlash = 0.4;
+    this._shake(0.55, 10);
+    this.screenFlash = 0.52;
+    const bx = this.boss ? this.boss.x : 1024;
+    const by = this.boss ? this.boss.y : 535;
+    this._spawnVfx('holy_burst', bx, by, '#ffe875', 220);
+    this._spawnHitParticles(bx, by - 60, '#ffe875', 32);
 
     if (this.bossShared.contributed) {
       this.bossShared.contributed = false;
       const isAuto = this.autoBot;
       const bossExp = isAuto ? Math.floor(MOBS.angel_king.exp * 0.5) : MOBS.angel_king.exp;
       this._grantExp(bossExp, isAuto ? '掛機 0.5x' : '世界王');
-      const bx = this.boss ? this.boss.x : 1024;
-      const by = this.boss ? this.boss.y : 535;
       this._spawnDrop(bx - 36, by + 20, 'scroll', 1, '防爆守護卷', '#d9a6ff', true);
       this._spawnDrop(bx + 36, by + 20, 'stone', 3, '強化石×3', '#78dcff', true);
       this._spawnDrop(bx, by + 35, 'gear', { lv: 60, rarity: 'legend' }, '熾天使金裝', '#ffd966', true);
-      this.cb.onBossDefeated?.();
+      setTimeout(() => {
+        this.cb.onBossDefeated?.();
+      }, 650);
     }
   }
 
@@ -1310,6 +1486,7 @@ export class GameEngine {
   }
 
   _spawnDrop(x, y, kind, value, label, color, isRare = false) {
+    const pos = this.constrainPosition(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 22);
     this.drops.push({
       id: this.nextDropId++,
       kind,
@@ -1317,8 +1494,8 @@ export class GameEngine {
       label,
       color,
       isRare,
-      x: clamp(x + (Math.random() - 0.5) * 28, 120, WORLD_W - 120),
-      y: clamp(y + (Math.random() - 0.5) * 20, 200, WORLD_H - 90),
+      x: pos.x,
+      y: pos.y,
       age: 0,
       life: 32,
       bobPhase: Math.random() * Math.PI * 2,
@@ -1354,8 +1531,49 @@ export class GameEngine {
     this.floatingTexts.push({ x, y, text, color, scale, age: 0, life: 1.05, vy: -46 });
   }
 
-  _spawnVfx(type, x, y, color = '#8beeff', radius = 90) {
-    this.vfxList.push({ type, x, y, color, radius, age: 0, life: type === 'levelup_pillar' ? 1.0 : type === 'meteor' || type === 'vortex' ? 0.65 : 0.42 });
+  _spawnVfx(type, x, y, color = '#8beeff', radius = 90, dir = 1) {
+    const life = type === 'levelup_pillar' ? 1.0
+      : type === 'meteor' || type === 'vortex' ? 0.72
+        : type === 'frost_ring' ? 0.68
+          : type === 'holy_burst' || type === 'star_cross' ? 0.54
+            : 0.44;
+    this.vfxList.push({ type, x, y, color, radius, dir, age: 0, life });
+  }
+
+  _spawnProjectile({ kind, x, y, tx, ty, speed = 640, color = '#9cf4ff', radius = 9 }) {
+    const dx = tx - x;
+    const dy = ty - y;
+    const d = Math.hypot(dx, dy) || 1;
+    const life = Math.max(0.08, Math.min(0.6, d / speed));
+    this.projectiles.push({
+      kind,
+      x,
+      y,
+      vx: (dx / d) * speed,
+      vy: (dy / d) * speed,
+      color,
+      radius,
+      age: 0,
+      life,
+      trail: [],
+    });
+  }
+
+  _spawnHitParticles(x, y, color = '#ffffff', count = 10) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 75 + Math.random() * 170;
+      this.hitParticles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        color: i % 3 === 0 ? '#ffffff' : color,
+        size: 2.5 + Math.random() * 3.8,
+        age: 0,
+        life: 0.28 + Math.random() * 0.24,
+      });
+    }
   }
 
   _shake(dur, mag) {
@@ -1391,6 +1609,8 @@ export class GameEngine {
       facing: 1,
       hopPhase: 0,
       hurtFlash: 0,
+      knockX: 0,
+      knockY: 0,
       aggro: false,
       atkTimer: 99,
       lifeLeft: 25,
@@ -1398,15 +1618,21 @@ export class GameEngine {
       isChest: true,
       noRespawn: true,
     });
-    this.cb.onSystemMsg?.('✨ 地圖出現閃閃發光嘅【彩虹寶箱波利】！限時 25 秒捕獲必掉防爆卷！');
+    this.cb.onChestSpawn?.();
+    this.cb.onSystemMsg?.('地圖出現閃閃發光嘅【彩虹寶箱波利】！限時 25 秒捕獲必掉防爆卷！');
   }
 
   applyBossUpdate(state) {
     if (!state) return;
+    const wasDead = !this.bossShared.alive;
     this.bossShared.alive = Boolean(state.alive);
     this.bossShared.hp = Math.max(0, state.hp ?? MOBS.angel_king.maxHp);
     this.bossShared.maxHp = state.maxHp || MOBS.angel_king.maxHp;
     this.bossShared.respawnAt = state.respawnAt || 0;
+    if (wasDead && this.bossShared.alive) {
+      this.bossHalfTriggered = false;
+      this.bossIntroShown = false;
+    }
     if (this.boss) {
       this.boss.alive = this.bossShared.alive;
       this.boss.hp = this.bossShared.hp;
@@ -1465,16 +1691,26 @@ export class GameEngine {
   }
 
   // ----- 主迴圈 Update -----
-  update(dt) {
+  update(rawDt) {
+    let dt = rawDt;
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
+      dt = rawDt * 0.28;
+    }
     this.time += dt;
-    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
-    if (this.screenFlash > 0) this.screenFlash = Math.max(0, this.screenFlash - dt * 1.4);
-    if (this.mapBannerTimer > 0) this.mapBannerTimer = Math.max(0, this.mapBannerTimer - dt);
+    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - rawDt);
+    if (this.screenFlash > 0) this.screenFlash = Math.max(0, this.screenFlash - rawDt * 1.4);
+    if (this.mapBannerTimer > 0) this.mapBannerTimer = Math.max(0, this.mapBannerTimer - rawDt);
     if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    if (this.oathBuffTimer > 0) this.oathBuffTimer = Math.max(0, this.oathBuffTimer - dt);
+    if (this.portalBurst) {
+      this.portalBurst.age += dt;
+      if (this.portalBurst.age >= this.portalBurst.life) this.portalBurst = null;
+    }
 
     // 淡入淡出轉場
     if (this.transitionPhase === 'out') {
-      this.transitionAlpha = Math.min(1, this.transitionAlpha + dt * 4.2);
+      this.transitionAlpha = Math.min(1, this.transitionAlpha + rawDt * 4.2);
       if (this.transitionAlpha >= 1 && this.pendingSwitch) {
         const sw = this.pendingSwitch;
         this.pendingSwitch = null;
@@ -1482,7 +1718,7 @@ export class GameEngine {
         this.transitionPhase = 'in';
       }
     } else if (this.transitionPhase === 'in') {
-      this.transitionAlpha = Math.max(0, this.transitionAlpha - dt * 3.4);
+      this.transitionAlpha = Math.max(0, this.transitionAlpha - rawDt * 3.4);
       if (this.transitionAlpha <= 0) this.transitionPhase = 'none';
     }
 
@@ -1571,16 +1807,16 @@ export class GameEngine {
     const halfViewH = (this.viewH / 2) / this.cameraZoom;
     const targetCamX = WORLD_W <= halfViewW * 2 ? WORLD_W / 2 : clamp(p.x, halfViewW, WORLD_W - halfViewW);
     const targetCamY = WORLD_H <= halfViewH * 2 ? WORLD_H / 2 : clamp(p.y, halfViewH, WORLD_H - halfViewH);
-    this.camera.x += (targetCamX - this.camera.x) * Math.min(1, dt * 7.5);
-    this.camera.y += (targetCamY - this.camera.y) * Math.min(1, dt * 7.5);
+    this.camera.x += (targetCamX - this.camera.x) * Math.min(1, rawDt * 7.5);
+    this.camera.y += (targetCamY - this.camera.y) * Math.min(1, rawDt * 7.5);
 
-    this.netSyncAccum += dt;
+    this.netSyncAccum += rawDt;
     if (this.netSyncAccum >= 0.14) {
       this.netSyncAccum = 0;
       this.cb.onStateSync?.(this.getNetworkState(), false);
     }
 
-    this.hudSyncAccum += dt;
+    this.hudSyncAccum += rawDt;
     if (this.hudSyncAccum >= 0.12) {
       this.hudSyncAccum = 0;
       this.cb.onHudUpdate?.(this.getHudSnapshot());
@@ -1603,6 +1839,7 @@ export class GameEngine {
       this.pathQueue = [];
       this.pathOnArrive = null;
       this.selectedTargetId = null;
+      this.pendingSkillIdx = null;
       if (p.action === 'sit') p.action = 'idle';
       const next = this.constrainPosition(p.x + moveX * p.speed * dt, p.y + moveY * p.speed * dt);
       p.x = next.x;
@@ -1632,7 +1869,7 @@ export class GameEngine {
 
       // 若身處天使城安全區，自動走出城去草原（經東南石階直往南側史萊姆）
       if (isInPlazaSafe(this.currentMapId, p.x) && this.pathQueue.length === 0) {
-        this.pathQueue = this._buildWaypoints(p.x, p.y, 1505, 760);
+        this.pathQueue = this._buildWaypoints(p.x, p.y, 1505, 815);
       }
 
       if (this.pathQueue.length === 0) {
@@ -1647,7 +1884,7 @@ export class GameEngine {
             let usedSkill = false;
             for (const sIdx of [2, 1, 0]) {
               if (p.lv >= cls.skills[sIdx].unlockLv && p.skillCooldowns[sIdx] <= 0 && p.mp >= cls.skills[sIdx].mpCost) {
-                usedSkill = this.useSkill(sIdx);
+                usedSkill = this.useSkill(sIdx, true);
                 if (usedSkill) break;
               }
             }
@@ -1674,27 +1911,45 @@ export class GameEngine {
       }
     }
 
-    // 跟隨手動鎖定目標攻擊
+    // 跟隨手動鎖定目標攻擊或自動施放排隊技能
     if (this.selectedTargetId && this.pathQueue.length === 0) {
       const target = this._getAliveEnemies().find((e) => e.id === this.selectedTargetId);
       if (target) {
         const d = dist(p.x, p.y, target.x, target.y);
-        const effRange = p.range + (target.id === 'boss_angel_king' ? 70 : 22);
+        const cls = CLASSES[p.classId] || CLASSES.maid;
+        let effRange = p.range + (target.id === 'boss_angel_king' ? 72 : 24);
+        if (typeof this.pendingSkillIdx === 'number' && cls.skills[this.pendingSkillIdx]) {
+          effRange = Math.max(p.range, cls.skills[this.pendingSkillIdx].aoeRadius) + (target.id === 'boss_angel_king' ? 75 : 35);
+        }
         if (d <= effRange) {
-          this._basicAttack(target);
+          if (typeof this.pendingSkillIdx === 'number') {
+            const sIdx = this.pendingSkillIdx;
+            this.pendingSkillIdx = null;
+            this.useSkill(sIdx, true);
+          } else {
+            this.pendingSkillIdx = null;
+            this._basicAttack(target);
+          }
           p.action = p.attackAnim > 0 ? 'attack' : 'idle';
           return;
         }
-        const ang = Math.atan2(target.y - p.y, target.x - p.x);
-        const next = this.constrainPosition(p.x + Math.cos(ang) * p.speed * dt, p.y + Math.sin(ang) * p.speed * dt);
-        p.x = next.x;
-        p.y = next.y;
-        p.facing = Math.cos(ang) >= 0 ? 1 : -1;
-        p.action = 'walk';
-        p.walkPhase += dt * 13.5;
-        return;
+        // 天使城過小溪自動尋橋
+        if (this.currentMapId === 'angel_city' && Math.abs(p.y - target.y) > 90 && (p.y < brookCenterY(p.x)) !== (target.y < brookCenterY(target.x))) {
+          this.pathQueue = this._buildWaypoints(p.x, p.y, target.x, target.y);
+        } else {
+          const ang = Math.atan2(target.y - p.y, target.x - p.x);
+          const next = this.constrainPosition(p.x + Math.cos(ang) * p.speed * dt, p.y + Math.sin(ang) * p.speed * dt);
+          p.x = next.x;
+          p.y = next.y;
+          p.facing = Math.cos(ang) >= 0 ? 1 : -1;
+          p.action = 'walk';
+          p.walkPhase += dt * 13.5;
+          return;
+        }
+      } else {
+        this.selectedTargetId = null;
+        this.pendingSkillIdx = null;
       }
-      this.selectedTargetId = null;
     }
 
     // 航點佇列移動
@@ -1748,6 +2003,8 @@ export class GameEngine {
             m.hp = m.maxHp;
             m.x = m.homeX;
             m.y = m.homeY;
+            m.knockX = 0;
+            m.knockY = 0;
             m.aggro = false;
             this._spawnVfx('heal_ring', m.x, m.y, '#9be8ff', 40);
           }
@@ -1756,6 +2013,13 @@ export class GameEngine {
       }
 
       m.hurtFlash = Math.max(0, m.hurtFlash - dt);
+      if (m.knockX || m.knockY) {
+        const decay = Math.pow(0.06, dt);
+        m.knockX *= decay;
+        m.knockY *= decay;
+        if (Math.abs(m.knockX) < 0.4) m.knockX = 0;
+        if (Math.abs(m.knockY) < 0.4) m.knockY = 0;
+      }
       m.hopPhase += dt * (m.isChest ? 12 : 4.2);
 
       // 彩虹寶箱波利限時逃走
@@ -1838,6 +2102,40 @@ export class GameEngine {
         m.facing = Math.cos(ang) >= 0 ? 1 : -1;
       }
     }
+
+    // Soft Separation：防止怪物重疊於玩家或彼此身上導致頭頂名牌炒埋一碟
+    const alive = this.mobs.filter((m) => m.alive && !m.isChest);
+    for (let i = 0; i < alive.length; i++) {
+      const a = alive[i];
+      // 怪與玩家排斥（minDist = 54）
+      const pdx = a.x - p.x;
+      const pdy = a.y - p.y;
+      const pd = Math.hypot(pdx, pdy);
+      if (pd > 0.01 && pd < 54) {
+        const push = (54 - pd) * Math.min(1, dt * 8);
+        const pos = this.constrainPosition(a.x + (pdx / pd) * push, a.y + (pdy / pd) * push);
+        a.x = pos.x;
+        a.y = pos.y;
+      }
+      // 怪與怪排斥（minDist = 46）
+      for (let j = i + 1; j < alive.length; j++) {
+        const b = alive[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.01 && d < 46) {
+          const push = (46 - d) * 0.5 * Math.min(1, dt * 8);
+          const nx = (dx / d) * push;
+          const ny = (dy / d) * push;
+          const pa = this.constrainPosition(a.x - nx, a.y - ny);
+          const pb = this.constrainPosition(b.x + nx, b.y + ny);
+          a.x = pa.x;
+          a.y = pa.y;
+          b.x = pb.x;
+          b.y = pb.y;
+        }
+      }
+    }
   }
 
   _updateBoss(dt) {
@@ -1858,6 +2156,11 @@ export class GameEngine {
     b.facing = p.x >= b.x ? 1 : -1;
 
     if (dToP < 560) {
+      if (this.currentMapId === 'sky_altar' && !this.bossIntroShown) {
+        this.bossIntroShown = true;
+        this._shake(0.35, 6);
+        this.cb.onBossApproach?.();
+      }
       // Lv.60 真．黃金熾天使波利王 三大紅圈預警大招
       b.specialCd -= dt;
       if (b.specialCd <= 0) {
@@ -1904,6 +2207,8 @@ export class GameEngine {
                 facing: -1,
                 hopPhase: 0,
                 hurtFlash: 0,
+                knockX: 0,
+                knockY: 0,
                 aggro: true,
                 atkTimer: 1.4,
                 telegraphCd: 6,
@@ -1960,7 +2265,7 @@ export class GameEngine {
           // 完美閃避：手動走出預警紅圈 -> 送 3 秒雙倍爆擊！
           p.perfectDodgeTimer = 3.0;
           this.audio?.playPerfectDodge?.();
-          this._spawnFloatingText(p.x, p.y - 115, '✨ 完美閃避！3s 雙倍爆擊', '#ffe966', 1.2);
+          this._spawnFloatingText(p.x, p.y - 115, '完美閃避！3s 雙倍爆擊', '#ffe966', 1.24);
           this._spawnVfx('heal_ring', p.x, p.y, '#ffe966', 64);
           this.cb.onPerfectDodge?.();
         }
@@ -2037,6 +2342,26 @@ export class GameEngine {
       v.age += dt;
       if (v.age >= v.life) this.vfxList.splice(i, 1);
     }
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.trail.push({ x: pr.x, y: pr.y });
+      if (pr.trail.length > 7) pr.trail.shift();
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+      pr.age += dt;
+      if (pr.age >= pr.life) {
+        this._spawnHitParticles(pr.x, pr.y, pr.color, 6);
+        this.projectiles.splice(i, 1);
+      }
+    }
+    for (let i = this.hitParticles.length - 1; i >= 0; i--) {
+      const hp = this.hitParticles[i];
+      hp.age += dt;
+      hp.x += hp.vx * dt;
+      hp.y += hp.vy * dt;
+      hp.vy += 180 * dt;
+      if (hp.age >= hp.life) this.hitParticles.splice(i, 1);
+    }
     if (this.clickRing) {
       this.clickRing.t += dt;
       if (this.clickRing.t >= this.clickRing.dur) this.clickRing = null;
@@ -2058,6 +2383,11 @@ export class GameEngine {
         if (pt.x < -15) pt.x = WORLD_W + 10;
         if (pt.x > WORLD_W + 15) pt.x = -10;
       }
+    }
+    for (const mp of this.mistPuffs) {
+      mp.phase += dt * 0.6;
+      mp.x += mp.vx * dt;
+      if (mp.x - mp.rx > WORLD_W) mp.x = -mp.rx;
     }
   }
 
@@ -2167,8 +2497,10 @@ export class GameEngine {
     drawList.sort((a, b) => a.y - b.y);
     for (const item of drawList) item.draw();
 
-    // 7. 技能粒子與環境粒子
+    // 7. 技能彈道、特效粒子、受擊碎片與環境粒子
+    this._renderProjectiles(ctx);
     this._renderVfxList(ctx);
+    this._renderHitParticles(ctx);
     this._renderAmbientParticles(ctx);
 
     // 8. 傷害與提示浮字
@@ -2240,47 +2572,54 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // 英雄碑互動底座
+    // 英雄碑：採用 Phase 1 AI 水彩透明貼圖 prop_monument.png
     const mx = HERO_MONUMENT_POS.x;
     const my = HERO_MONUMENT_POS.y;
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 224, 128, 0.78)';
-    ctx.lineWidth = 3;
+    // 底座微光光環
+    const pulse = 0.72 + Math.sin(this.time * 2.6) * 0.18;
+    ctx.strokeStyle = `rgba(148, 224, 255, ${pulse * 0.72})`;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.ellipse(mx, my + 8, 42, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(mx, my + 2, 42, 15, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 水晶石碑
-    const grad = ctx.createLinearGradient(mx, my - 72, mx, my);
-    grad.addColorStop(0, '#fff9db');
-    grad.addColorStop(0.55, '#9edbff');
-    grad.addColorStop(1, '#5d84b8');
-    ctx.fillStyle = grad;
-    ctx.strokeStyle = '#6b4d2e';
-    ctx.lineWidth = 3;
+    ctx.fillStyle = 'rgba(18, 28, 48, 0.34)';
     ctx.beginPath();
-    ctx.moveTo(mx, my - 78);
-    ctx.lineTo(mx + 24, my - 52);
-    ctx.lineTo(mx + 20, my + 4);
-    ctx.lineTo(mx - 20, my + 4);
-    ctx.lineTo(mx - 24, my - 52);
-    ctx.closePath();
+    ctx.ellipse(mx, my + 2, 34, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const monImg = this.assets.prop_monument;
+    if (monImg) {
+      const iw = monImg.naturalWidth || monImg.width || 116;
+      const ih = monImg.naturalHeight || monImg.height || 220;
+      const drawH = 128;
+      const drawW = (iw / ih) * drawH;
+      ctx.drawImage(monImg, mx - drawW / 2, my - drawH + 4, drawW, drawH);
+    } else {
+      ctx.fillStyle = '#9edbff';
+      ctx.fillRect(mx - 18, my - 88, 36, 88);
+    }
+
+    // 深藍金邊高對比名牌置於碑底
+    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    const lw = 76;
+    ctx.fillStyle = 'rgba(14, 26, 54, 0.92)';
+    ctx.strokeStyle = '#e6c474';
+    ctx.lineWidth = 1.6;
+    this._roundRect(ctx, mx - lw / 2, my + 8, lw, 24, 8);
     ctx.fill();
     ctx.stroke();
-
-    ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#102042';
-    ctx.fillText('英雄碑', mx, my - 88);
-    ctx.fillStyle = '#ffe58f';
-    ctx.fillText('英雄碑', mx - 1, my - 89);
+    ctx.fillStyle = '#ffe694';
+    ctx.fillText('英雄碑', mx, my + 25);
     ctx.restore();
 
     // 草原石橋微弱指引（標示可以由呢度過河）
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 244, 195, 0.25)';
+    ctx.fillStyle = 'rgba(255, 244, 195, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(BRIDGE_CENTER.x, BRIDGE_CENTER.y, 82, 42, -0.1, 0, Math.PI * 2);
+    ctx.ellipse(BRIDGE_CENTER.x, BRIDGE_CENTER.y, 74, 38, -0.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -2289,27 +2628,29 @@ export class GameEngine {
     ctx.save();
     ctx.translate(portal.x, portal.y);
     const pulse = 0.85 + Math.sin(this.time * 4) * 0.15;
+    const isBursting = this.portalBurst && dist(this.portalBurst.x, this.portalBurst.y, portal.x, portal.y) < 30;
+    const burstScale = isBursting ? 1 + Math.sin((this.portalBurst.age / this.portalBurst.life) * Math.PI) * 0.75 : 1;
 
-    const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, 58 * pulse);
-    grad.addColorStop(0, 'rgba(180, 245, 255, 0.9)');
+    const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, 58 * pulse * burstScale);
+    grad.addColorStop(0, isBursting ? 'rgba(220, 252, 255, 0.98)' : 'rgba(180, 245, 255, 0.9)');
     grad.addColorStop(0.55, 'rgba(64, 168, 255, 0.55)');
     grad.addColorStop(1, 'rgba(64, 168, 255, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 62 * pulse, 34 * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 62 * pulse * burstScale, 34 * pulse * burstScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.strokeStyle = '#d4f7ff';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = isBursting ? 5 : 3;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 44, 22, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 44 * burstScale, 22 * burstScale, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     // 旋轉符文光點
     for (let i = 0; i < 6; i++) {
-      const a = this.time * 2.2 + (i * Math.PI * 2) / 6;
-      const ox = Math.cos(a) * 44;
-      const oy = Math.sin(a) * 22;
+      const a = this.time * (isBursting ? 5.2 : 2.2) + (i * Math.PI * 2) / 6;
+      const ox = Math.cos(a) * 44 * burstScale;
+      const oy = Math.sin(a) * 22 * burstScale;
       ctx.fillStyle = '#fff5b8';
       ctx.beginPath();
       ctx.arc(ox, oy, 3.6, 0, Math.PI * 2);
@@ -2327,7 +2668,7 @@ export class GameEngine {
     ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#9be8ff';
-    ctx.fillText(`➤ ${portal.label}`, 0, ly + 5);
+    ctx.fillText(`» ${portal.label}`, 0, ly + 5);
     ctx.restore();
   }
 
@@ -2363,6 +2704,27 @@ export class GameEngine {
       }
       ctx.restore();
     }
+  }
+
+  _renderLockOnRing(ctx, x, y, rx = 34, ry = 13) {
+    const pulse = 1 + Math.sin(this.time * 8) * 0.1;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = 'rgba(255, 72, 90, 0.95)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx * pulse, ry * pulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 232, 160, 0.9)';
+    ctx.lineWidth = 2;
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (const [dx, dy] of dirs) {
+      ctx.beginPath();
+      ctx.moveTo(dx * rx * (pulse - 0.15), dy * ry * (pulse - 0.15));
+      ctx.lineTo(dx * rx * (pulse + 0.18), dy * ry * (pulse + 0.18));
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   _renderClickRing(ctx) {
@@ -2413,6 +2775,71 @@ export class GameEngine {
     ctx.restore();
   }
 
+  _renderVectorEmote(ctx, emoteId, x, y) {
+    const bob = Math.sin(this.time * 7) * 3;
+    ctx.save();
+    ctx.translate(x, y + bob);
+    // 柔和白色氣泡圓底
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.strokeStyle = '#6c8ab5';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (emoteId === 'heart') {
+      ctx.fillStyle = '#ff6b98';
+      ctx.beginPath();
+      ctx.moveTo(0, 9);
+      ctx.bezierCurveTo(-11, 2, -12, -8, -5, -9);
+      ctx.bezierCurveTo(-2, -9, 0, -6, 0, -4);
+      ctx.bezierCurveTo(0, -6, 2, -9, 5, -9);
+      ctx.bezierCurveTo(12, -8, 11, 2, 0, 9);
+      ctx.fill();
+    } else if (emoteId === 'sweat') {
+      ctx.fillStyle = '#5ac8ff';
+      ctx.beginPath();
+      ctx.moveTo(0, -10);
+      ctx.quadraticCurveTo(8, 0, 6, 6);
+      ctx.arc(0, 4, 6, 0, Math.PI);
+      ctx.quadraticCurveTo(-8, 0, 0, -10);
+      ctx.fill();
+    } else if (emoteId === 'anger') {
+      ctx.strokeStyle = '#ff4d63';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-7, -7); ctx.lineTo(-2, -2);
+      ctx.moveTo(7, -7); ctx.lineTo(2, -2);
+      ctx.moveTo(-7, 7); ctx.lineTo(-2, 2);
+      ctx.moveTo(7, 7); ctx.lineTo(2, 2);
+      ctx.stroke();
+    } else if (emoteId === 'music') {
+      ctx.fillStyle = '#3ca8f5';
+      ctx.strokeStyle = '#e0a21c';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-3, 5); ctx.lineTo(-3, -7); ctx.lineTo(7, -9); ctx.lineTo(7, 3);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(-5, 6, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(5, 4, 3.2, 0, Math.PI * 2); ctx.fill();
+    } else if (emoteId === 'question') {
+      ctx.fillStyle = '#d98f16';
+      ctx.font = '900 20px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', 0, 7);
+    } else {
+      ctx.fillStyle = '#ffcf38';
+      ctx.beginPath();
+      ctx.moveTo(0, -10); ctx.lineTo(3, -3); ctx.lineTo(10, 0); ctx.lineTo(3, 3);
+      ctx.lineTo(0, 10); ctx.lineTo(-3, 3); ctx.lineTo(-10, 0); ctx.lineTo(-3, -3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   _renderCharacter(ctx, ch, isSelf) {
     const cls = CLASSES[ch.classId] || CLASSES.maid;
     const img = this.assets[cls.spriteKey];
@@ -2431,15 +2858,17 @@ export class GameEngine {
     ctx.ellipse(ch.x, ch.y, 26 * (1 - bounce * 0.025), 9, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Lv.20+ 一轉淡金魔法陣
-    if (tierIdx >= 1 || sitting) {
+    // Lv.20+ 一轉淡金魔法陣 / 誓言庇護金陣 / 坐下回魔陣
+    if (tierIdx >= 1 || sitting || (isSelf && this.oathBuffTimer > 0)) {
       ctx.save();
       ctx.translate(ch.x, ch.y);
-      ctx.rotate(this.time * 0.65);
-      ctx.strokeStyle = sitting ? 'rgba(110, 224, 255, 0.72)' : 'rgba(255, 220, 118, 0.62)';
-      ctx.lineWidth = 2.2;
+      ctx.rotate(this.time * (this.oathBuffTimer > 0 ? 1.8 : 0.65));
+      ctx.strokeStyle = isSelf && this.oathBuffTimer > 0
+        ? 'rgba(255, 232, 110, 0.92)'
+        : sitting ? 'rgba(110, 224, 255, 0.72)' : 'rgba(255, 220, 118, 0.62)';
+      ctx.lineWidth = isSelf && this.oathBuffTimer > 0 ? 3.2 : 2.2;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 38, 17, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, isSelf && this.oathBuffTimer > 0 ? 44 : 38, 17, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -2497,9 +2926,12 @@ export class GameEngine {
     ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     const tw = Math.max(76, ctx.measureText(nameStr).width + 18);
-    ctx.fillStyle = 'rgba(14, 26, 54, 0.85)';
+    ctx.fillStyle = 'rgba(14, 26, 54, 0.88)';
+    ctx.strokeStyle = isSelf && ch.awakened ? '#ffe866' : 'rgba(230, 196, 116, 0.65)';
+    ctx.lineWidth = 1.4;
     this._roundRect(ctx, ch.x - tw / 2, labelY - 14, tw, 22, 8);
     ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = isSelf ? (ch.awakened ? '#ffe866' : '#ffffff') : '#9ce8ff';
     ctx.fillText(nameStr, ch.x, labelY + 2);
 
@@ -2507,48 +2939,86 @@ export class GameEngine {
     if (ch.chatText) {
       this._renderSpeechBubble(ctx, ch.x, labelY - 26, ch.chatText, '#ffffff');
     }
-    // 表情符號
+    // 向量表情氣泡（零系統原生 Emoji）
     if (ch.emoteIcon) {
-      ctx.font = '26px sans-serif';
-      ctx.fillText(ch.emoteIcon, ch.x, labelY - (ch.chatText ? 66 : 30));
+      this._renderVectorEmote(ctx, ch.emoteIcon, ch.x, labelY - (ch.chatText ? 70 : 38));
     }
   }
 
   _renderPet(ctx) {
     const p = this.player;
     const bob = Math.sin(this.time * 5.2) * 5;
+    const flap = Math.sin(this.time * 9) * 0.25;
+    const hasCrown = Boolean(p.pet?.hasCrown || p.awakened);
     ctx.save();
     ctx.fillStyle = 'rgba(18, 28, 48, 0.24)';
     ctx.beginPath();
     ctx.ellipse(p.petX, p.petY, 14, 5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.translate(p.petX, p.petY - 18 + bob);
-    // 迷你粉紅天使波利
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.beginPath();
-    ctx.ellipse(-14, -4, 7, 4, -0.4, 0, Math.PI * 2);
-    ctx.ellipse(14, -4, 7, 4, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-    const g = ctx.createRadialGradient(-4, -5, 2, 0, 0, 15);
-    g.addColorStop(0, '#ffe3ef');
-    g.addColorStop(1, '#ff8eb8');
+    ctx.translate(p.petX, p.petY - 19 + bob);
+    // 純淨金色天使小翼
+    for (const dir of [-1, 1]) {
+      ctx.save();
+      ctx.translate(dir * 11, -3);
+      ctx.scale(dir, 1);
+      ctx.rotate(-0.2 + flap);
+      ctx.fillStyle = 'rgba(255, 240, 165, 0.94)';
+      ctx.strokeStyle = '#c89220';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(6, -1, 8, 4.4, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 純白半透明天使史萊姆「小翼」
+    const g = ctx.createRadialGradient(-4, -6, 2, 0, 0, 16);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+    g.addColorStop(0.65, 'rgba(232, 246, 255, 0.92)');
+    g.addColorStop(1, 'rgba(185, 224, 255, 0.85)');
     ctx.fillStyle = g;
-    ctx.strokeStyle = '#5c3442';
+    ctx.strokeStyle = '#5c7fa8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 14, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 14.5, 12.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#2d1c26';
-    ctx.beginPath();
-    ctx.arc(-4.5, -1, 1.8, 0, Math.PI * 2);
-    ctx.arc(4.5, -1, 1.8, 0, Math.PI * 2);
-    ctx.fill();
+    // 臉頰微光與眼睛
+    ctx.fillStyle = 'rgba(255, 175, 200, 0.65)';
+    ctx.beginPath(); ctx.ellipse(-7, 2, 2.6, 1.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(7, 2, 2.6, 1.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2d1c36';
+    ctx.beginPath(); ctx.arc(-4.5, -1.5, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(4.5, -1.5, 1.8, 0, Math.PI * 2); ctx.fill();
+
+    // 終章通關後戴上迷你金色皇冠
+    if (hasCrown) {
+      ctx.fillStyle = '#ffd94a';
+      ctx.strokeStyle = '#855304';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-7, -11);
+      ctx.lineTo(-8, -19);
+      ctx.lineTo(-3, -15);
+      ctx.lineTo(0, -21);
+      ctx.lineTo(3, -15);
+      ctx.lineTo(8, -19);
+      ctx.lineTo(7, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
     ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
+    ctx.strokeStyle = '#0e1a36';
+    ctx.lineWidth = 3;
+    const lbl = `${p.pet?.name || '小翼'} Lv.${p.pet?.lv || 1}`;
+    const ly = hasCrown ? -27 : -19;
+    ctx.strokeText(lbl, 0, ly);
     ctx.fillStyle = '#ffe599';
-    ctx.fillText(`波利Lv.${p.pet.lv || 1}`, 0, -18);
+    ctx.fillText(lbl, 0, ly);
     ctx.restore();
   }
 
@@ -2567,12 +3037,21 @@ export class GameEngine {
       ctx.drawImage(img, npc.x - drawW / 2, npc.y - drawH, drawW, drawH);
     }
 
+    // NPC 距離裁剪：出城或離 NPC 太遠即隱藏名牌、標記與對話氣泡，杜絕螢幕邊緣切半露頭
+    if (this.player.x > 1300 || dist(this.player.x, this.player.y, npc.x, npc.y) > 520) {
+      return;
+    }
+
     const labelY = npc.y - drawH - 16;
     ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(14, 26, 54, 0.88)';
-    this._roundRect(ctx, npc.x - 46, labelY - 14, 92, 22, 8);
+    const nw = Math.max(82, ctx.measureText(npc.name).width + 20);
+    ctx.fillStyle = 'rgba(14, 26, 54, 0.92)';
+    ctx.strokeStyle = '#e6c474';
+    ctx.lineWidth = 1.5;
+    this._roundRect(ctx, npc.x - nw / 2, labelY - 14, nw, 23, 8);
     ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#ffe58f';
     ctx.fillText(npc.name, npc.x, labelY + 2);
 
@@ -2583,7 +3062,8 @@ export class GameEngine {
       ctx.fillStyle = marker.type === 'forge' ? '#ff9d3b' : '#ffe04b';
       ctx.strokeStyle = '#5a3204';
       ctx.lineWidth = 2;
-      this._roundRect(ctx, npc.x - 24, floatY - 12, 48, 24, 10);
+      const mw = marker.text.length > 1 ? 52 : 34;
+      this._roundRect(ctx, npc.x - mw / 2, floatY - 12, mw, 24, 10);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#261402';
@@ -2602,25 +3082,32 @@ export class GameEngine {
     const img = this.assets[mDef.spriteKey];
     const bounce = Math.abs(Math.sin(m.hopPhase)) * (m.isChest ? 10 : 6);
     const drawH = mDef.renderH || (m.isElite ? 92 : 64);
+    const mx = m.x + (m.knockX || 0);
+    const my = m.y + (m.knockY || 0);
+
+    // 目標鎖定脈動紅圈
+    if (m.id === this.selectedTargetId) {
+      this._renderLockOnRing(ctx, mx, my, m.isElite ? 44 : 32, m.isElite ? 16 : 12);
+    }
 
     ctx.fillStyle = 'rgba(18, 28, 48, 0.3)';
     ctx.beginPath();
-    ctx.ellipse(m.x, m.y, m.isElite ? 34 : 22, m.isElite ? 11 : 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(mx, my, m.isElite ? 34 : 22, m.isElite ? 11 : 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (m.isChest) {
-      const g = ctx.createRadialGradient(m.x, m.y - 26, 6, m.x, m.y - 26, 46);
+      const g = ctx.createRadialGradient(mx, my - 26, 6, mx, my - 26, 46);
       g.addColorStop(0, 'rgba(255, 232, 105, 0.75)');
       g.addColorStop(1, 'rgba(255, 160, 220, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(m.x, m.y - 26, 46, 0, Math.PI * 2);
+      ctx.arc(mx, my - 26, 46, 0, Math.PI * 2);
       ctx.fill();
     } else if (m.isElite) {
-      ctx.strokeStyle = 'rgba(255, 195, 75, 0.7)';
+      ctx.strokeStyle = 'rgba(255, 195, 75, 0.75)';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.ellipse(m.x, m.y, 40, 14, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my, 40, 14, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -2629,35 +3116,47 @@ export class GameEngine {
       const ih = img.naturalHeight || img.height;
       const drawW = (iw / ih) * drawH;
       ctx.save();
-      ctx.translate(m.x, m.y - bounce);
+      ctx.translate(mx, my - bounce);
       ctx.scale(m.facing >= 0 ? -1 : 1, 1);
-      if (m.hurtFlash > 0) ctx.filter = 'brightness(2.0)';
+      if (m.hurtFlash > 0) ctx.filter = 'brightness(2.2) contrast(1.1)';
       else if (m.isChest) ctx.filter = `hue-rotate(${Math.round((this.time * 160) % 360)}deg) saturate(1.4)`;
       ctx.drawImage(img, -drawW / 2, -drawH, drawW, drawH);
       ctx.restore();
     }
 
-    // 怪物名＋血條
-    const topY = m.y - drawH - 14;
+    // 怪物加粗高對比血條與名字
+    const topY = my - drawH - 16;
     if (m.hp < m.maxHp || m.id === this.selectedTargetId || m.isElite || m.isChest) {
-      const bw = m.isElite ? 68 : 48;
-      ctx.fillStyle = 'rgba(10, 18, 36, 0.85)';
-      ctx.fillRect(m.x - bw / 2, topY, bw, 7);
-      ctx.fillStyle = m.isChest ? '#ffe052' : m.isElite ? '#ff9d3b' : '#ff6b81';
-      ctx.fillRect(m.x - bw / 2 + 1, topY + 1, Math.max(0, (bw - 2) * (m.hp / m.maxHp)), 5);
+      const bw = m.isElite ? 76 : 56;
+      const bh = m.isElite ? 11 : 9;
+      ctx.fillStyle = 'rgba(10, 18, 36, 0.94)';
+      ctx.strokeStyle = m.id === this.selectedTargetId ? '#ff6b7c' : '#e6c474';
+      ctx.lineWidth = 1.2;
+      this._roundRect(ctx, mx - bw / 2, topY, bw, bh, 4);
+      ctx.fill();
+      ctx.stroke();
+      const fillW = Math.max(0, (bw - 3) * (m.hp / Math.max(1, m.maxHp)));
+      ctx.fillStyle = m.isChest ? '#ffe052' : m.isElite ? '#ff9d3b' : '#ff4d6a';
+      ctx.fillRect(mx - bw / 2 + 1.5, topY + 1.5, fillW, bh - 3);
     }
     ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#0e1a36';
-    ctx.fillText(m.isChest ? `寶箱波利 ${Math.ceil(m.lifeLeft)}s` : `Lv.${m.lv} ${m.name}`, m.x + 1, topY - 4);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#0e1a36';
+    const mobTxt = m.isChest ? `寶箱波利 ${Math.ceil(m.lifeLeft)}s` : `Lv.${m.lv} ${m.name}`;
+    ctx.strokeText(mobTxt, mx, topY - 5);
     ctx.fillStyle = m.isChest ? '#ffe866' : m.isElite ? '#ffd485' : '#f2f7ff';
-    ctx.fillText(m.isChest ? `寶箱波利 ${Math.ceil(m.lifeLeft)}s` : `Lv.${m.lv} ${m.name}`, m.x, topY - 5);
+    ctx.fillText(mobTxt, mx, topY - 5);
   }
 
   _renderBoss(ctx, b) {
     const img = this.assets.mob_angel_king;
     const drawH = MOBS.angel_king.renderH || 162;
     const bounce = Math.abs(Math.sin(b.hopPhase)) * 10;
+
+    if (b.id === this.selectedTargetId) {
+      this._renderLockOnRing(ctx, b.x, b.y, 102, 38);
+    }
 
     // 祭壇聖光底陣
     ctx.save();
@@ -2676,15 +3175,16 @@ export class GameEngine {
       const drawW = (iw / ih) * drawH;
       ctx.save();
       ctx.translate(b.x, b.y - bounce);
-      if (b.hurtFlash > 0) ctx.filter = 'brightness(2.0)';
+      if (b.hurtFlash > 0) ctx.filter = 'brightness(2.2)';
       ctx.drawImage(img, -drawW / 2, -drawH, drawW, drawH);
       ctx.restore();
     }
 
     ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#0f1b38';
-    ctx.fillText(`Lv.${b.lv} ${b.name}`, b.x + 1, b.y - drawH - 12);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#0f1b38';
+    ctx.strokeText(`Lv.${b.lv} ${b.name}`, b.x, b.y - drawH - 13);
     ctx.fillStyle = '#ffe566';
     ctx.fillText(`Lv.${b.lv} ${b.name}`, b.x, b.y - drawH - 13);
   }
@@ -2711,8 +3211,9 @@ export class GameEngine {
 
     ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#0f1b38';
-    ctx.fillText(d.label, d.x + 1, d.y - 25 + bob);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#0f1b38';
+    ctx.strokeText(d.label, d.x, d.y - 26 + bob);
     ctx.fillStyle = d.color;
     ctx.fillText(d.label, d.x, d.y - 26 + bob);
     ctx.restore();
@@ -2738,38 +3239,202 @@ export class GameEngine {
     ctx.restore();
   }
 
+  _renderProjectiles(ctx) {
+    for (const pr of this.projectiles) {
+      ctx.save();
+      // 拖尾光痕
+      if (pr.trail.length > 1) {
+        for (let i = 0; i < pr.trail.length; i++) {
+          const t = (i + 1) / pr.trail.length;
+          ctx.fillStyle = pr.color;
+          ctx.globalAlpha = t * 0.55;
+          ctx.beginPath();
+          ctx.arc(pr.trail[i].x, pr.trail[i].y, pr.radius * t * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (pr.kind === 'star_missile') {
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(this.time * 12);
+        const g = ctx.createRadialGradient(0, 0, 1, 0, 0, pr.radius * 2.2);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.45, pr.color);
+        g.addColorStop(1, 'rgba(130, 225, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, pr.radius * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(0, -pr.radius);
+        ctx.lineTo(pr.radius * 0.35, -pr.radius * 0.35);
+        ctx.lineTo(pr.radius, 0);
+        ctx.lineTo(pr.radius * 0.35, pr.radius * 0.35);
+        ctx.lineTo(0, pr.radius);
+        ctx.lineTo(-pr.radius * 0.35, pr.radius * 0.35);
+        ctx.lineTo(-pr.radius, 0);
+        ctx.lineTo(-pr.radius * 0.35, -pr.radius * 0.35);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = pr.color;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  _renderHitParticles(ctx) {
+    for (const hp of this.hitParticles) {
+      const a = Math.max(0, 1 - hp.age / hp.life);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = hp.color;
+      ctx.beginPath();
+      ctx.arc(hp.x, hp.y, hp.size * a + 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   _renderVfxList(ctx) {
     for (const v of this.vfxList) {
       const p = v.age / v.life;
+      const inv = Math.max(0, 1 - p);
       ctx.save();
-      ctx.globalAlpha = Math.max(0, 1 - p);
+      ctx.globalAlpha = inv;
       if (v.type === 'levelup_pillar') {
-        const g = ctx.createLinearGradient(v.x, v.y - 320, v.x, v.y);
+        const g = ctx.createLinearGradient(v.x, v.y - 340, v.x, v.y);
         g.addColorStop(0, 'rgba(255,245,180,0)');
-        g.addColorStop(1, 'rgba(255,220,90,0.85)');
+        g.addColorStop(1, 'rgba(255,220,90,0.92)');
         ctx.fillStyle = g;
-        ctx.fillRect(v.x - 42 * (1 - p * 0.3), v.y - 320, 84 * (1 - p * 0.3), 320);
-      } else if (v.type === 'meteor' || v.type === 'vortex') {
-        ctx.strokeStyle = v.color;
-        ctx.lineWidth = 6 * (1 - p);
+        ctx.fillRect(v.x - 46 * (1 - p * 0.3), v.y - 340, 92 * (1 - p * 0.3), 340);
+      } else if (v.type === 'frost_ring') {
+        // 冰霜星環：旋轉六芒魔法陣＋外環擴散＋冰晶碎片
+        ctx.translate(v.x, v.y);
+        const r = v.radius * (0.45 + p * 0.65);
+        const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, r);
+        grad.addColorStop(0, 'rgba(220, 250, 255, 0.5)');
+        grad.addColorStop(0.6, 'rgba(84, 198, 255, 0.25)');
+        grad.addColorStop(1, 'rgba(84, 198, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.58, 0, 0, Math.PI * 2); ctx.fill();
+
+        ctx.strokeStyle = '#9cf0ff';
+        ctx.lineWidth = 4.5 * inv;
+        ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.58, 0, 0, Math.PI * 2); ctx.stroke();
+
+        ctx.save();
+        ctx.scale(1, 0.58);
+        ctx.rotate(p * 1.4);
+        ctx.strokeStyle = '#e8fbff';
+        ctx.lineWidth = 3 * inv;
+        for (const off of [0, Math.PI / 3]) {
+          ctx.beginPath();
+          for (let i = 0; i < 3; i++) {
+            const a = off + (i * Math.PI * 2) / 3;
+            const px = Math.cos(a) * r * 0.78;
+            const py = Math.sin(a) * r * 0.78;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (v.type === 'meteor') {
+        // 4 道斜墜星辰光柱＋衝擊波
+        for (let i = 0; i < 4; i++) {
+          const prog = clamp((p - i * 0.1) * 1.5, 0, 1);
+          const ox = v.x + (i - 1.5) * 65;
+          const oy = v.y + (i % 2 === 0 ? -18 : 16);
+          if (prog < 1) {
+            const sy = oy - (1 - prog) * 340;
+            const sx = ox + (1 - prog) * 110;
+            const g = ctx.createLinearGradient(sx, sy - 90, sx, sy);
+            g.addColorStop(0, 'rgba(255,235,140,0)');
+            g.addColorStop(1, '#fff3a0');
+            ctx.strokeStyle = g;
+            ctx.lineWidth = 10;
+            ctx.beginPath(); ctx.moveTo(sx + 36, sy - 110); ctx.lineTo(sx, sy); ctx.stroke();
+          }
+          if (prog > 0.45) {
+            const rp = (prog - 0.45) / 0.55;
+            ctx.strokeStyle = '#ffe169';
+            ctx.lineWidth = 4 * (1 - rp);
+            ctx.beginPath(); ctx.ellipse(ox, oy, 24 + rp * 64, (24 + rp * 64) * 0.58, 0, 0, Math.PI * 2); ctx.stroke();
+          }
+        }
+      } else if (v.type === 'slash_cyan' || v.type === 'slash_gold' || v.type === 'thrust_gold') {
+        ctx.translate(v.x, v.y);
+        ctx.scale(v.dir || 1, 1);
+        const col = v.type === 'slash_cyan' ? '#7ceeff' : '#ffe37a';
+        const r = v.radius * (0.65 + p * 0.45);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 14 * inv;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.ellipse(v.x, v.y, v.radius * (0.3 + p * 0.75), v.radius * 0.6 * (0.3 + p * 0.75), 0, 0, Math.PI * 2);
+        ctx.arc(-r * 0.25, 0, r * 0.78, -Math.PI * 0.48, Math.PI * 0.48);
         ctx.stroke();
-        ctx.fillStyle = v.color;
-        ctx.globalAlpha = (1 - p) * 0.25;
-        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 5 * inv;
+        ctx.beginPath();
+        ctx.arc(-r * 0.25, 0, r * 0.8, -Math.PI * 0.42, Math.PI * 0.42);
+        ctx.stroke();
+      } else if (v.type === 'vortex') {
+        ctx.translate(v.x, v.y);
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.rotate(p * 10 + (i * Math.PI) / 2);
+          ctx.strokeStyle = i % 2 === 0 ? '#ffe57d' : '#80f0ff';
+          ctx.lineWidth = 7 * inv;
+          ctx.beginPath();
+          ctx.arc(0, 0, v.radius * (0.28 + p * 0.68), 0, Math.PI * 0.85);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (v.type === 'star_cross') {
         ctx.strokeStyle = v.color;
-        ctx.lineWidth = 10 * (1 - p);
+        ctx.lineWidth = 18 * inv;
         ctx.beginPath();
-        ctx.moveTo(v.x - v.radius, v.y);
-        ctx.lineTo(v.x + v.radius, v.y);
-        ctx.moveTo(v.x, v.y - v.radius * 0.7);
-        ctx.lineTo(v.x, v.y + v.radius * 0.7);
+        ctx.moveTo(v.x - v.radius, v.y); ctx.lineTo(v.x + v.radius, v.y);
+        ctx.moveTo(v.x, v.y - v.radius * 0.72); ctx.lineTo(v.x, v.y + v.radius * 0.72);
         ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 6 * inv;
+        ctx.stroke();
+      } else if (v.type === 'holy_burst') {
+        const g = ctx.createRadialGradient(v.x, v.y - 10, 6, v.x, v.y - 10, v.radius * (0.4 + p * 0.7));
+        g.addColorStop(0, 'rgba(255, 250, 210, 0.85)');
+        g.addColorStop(0.55, v.color);
+        g.addColorStop(1, 'rgba(255, 230, 120, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(v.x, v.y - 10, v.radius * (0.4 + p * 0.7), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff5b8';
+        ctx.lineWidth = 5 * inv;
+        ctx.beginPath();
+        ctx.ellipse(v.x, v.y, v.radius * (0.3 + p * 0.8), v.radius * 0.58 * (0.3 + p * 0.8), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (v.type === 'magic_star') {
+        ctx.translate(v.x, v.y);
+        ctx.rotate(p * 3);
+        const r = v.radius * (0.45 + p * 0.7);
+        ctx.fillStyle = v.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -r); ctx.lineTo(r * 0.28, -r * 0.28); ctx.lineTo(r, 0); ctx.lineTo(r * 0.28, r * 0.28);
+        ctx.lineTo(0, r); ctx.lineTo(-r * 0.28, r * 0.28); ctx.lineTo(-r, 0); ctx.lineTo(-r * 0.28, -r * 0.28);
+        ctx.closePath();
+        ctx.fill();
       } else {
         ctx.strokeStyle = v.color;
-        ctx.lineWidth = 4 * (1 - p);
+        ctx.lineWidth = 4.5 * inv;
         ctx.beginPath();
         ctx.ellipse(v.x, v.y, v.radius * (0.25 + p * 0.75), v.radius * 0.58 * (0.25 + p * 0.75), 0, 0, Math.PI * 2);
         ctx.stroke();
@@ -2779,46 +3444,96 @@ export class GameEngine {
   }
 
   _renderAmbientParticles(ctx) {
+    // 翡翠迷霧森林輕薄霧氣層
+    for (const mp of this.mistPuffs) {
+      ctx.save();
+      const g = ctx.createRadialGradient(mp.x, mp.y, 12, mp.x, mp.y, mp.rx);
+      g.addColorStop(0, `rgba(215, 255, 228, ${0.14 + 0.05 * Math.sin(mp.phase)})`);
+      g.addColorStop(1, 'rgba(215, 255, 228, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(mp.x, mp.y, mp.rx, mp.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const isAwakenedSky = this.currentMapId === 'sky_altar' && this.player?.awakened;
     for (const pt of this.ambientParticles) {
       ctx.save();
       ctx.translate(pt.x, pt.y);
       ctx.rotate(pt.rot);
       if (pt.kind === 'sakura') {
-        ctx.fillStyle = 'rgba(255, 198, 222, 0.82)';
+        ctx.fillStyle = 'rgba(255, 198, 222, 0.84)';
         ctx.beginPath();
         ctx.ellipse(0, 0, pt.size, pt.size * 0.56, 0, 0, Math.PI * 2);
         ctx.fill();
       } else if (pt.kind === 'firefly') {
-        ctx.fillStyle = `rgba(182, 255, 148, ${0.4 + 0.5 * Math.sin(pt.phase * 2)})`;
-        ctx.beginPath();
-        ctx.arc(0, 0, pt.size * 0.8, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (pt.kind === 'bubble') {
-        ctx.strokeStyle = 'rgba(205, 248, 255, 0.72)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(0, 0, pt.size * 1.1, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (pt.kind === 'crystal') {
-        ctx.fillStyle = 'rgba(185, 222, 255, 0.78)';
-        ctx.beginPath();
-        ctx.moveTo(0, -pt.size);
-        ctx.lineTo(pt.size * 0.7, 0);
-        ctx.lineTo(0, pt.size);
-        ctx.lineTo(-pt.size * 0.7, 0);
-        ctx.closePath();
-        ctx.fill();
-      } else if (pt.kind === 'ember') {
-        ctx.fillStyle = 'rgba(255, 168, 92, 0.8)';
+        const alpha = 0.4 + 0.55 * Math.sin(pt.phase * 2.2);
+        ctx.fillStyle = `rgba(182, 255, 148, ${alpha})`;
+        ctx.shadowColor = '#a8ff78';
+        ctx.shadowBlur = 8;
         ctx.beginPath();
         ctx.arc(0, 0, pt.size * 0.85, 0, Math.PI * 2);
         ctx.fill();
-      } else {
-        ctx.fillStyle = `rgba(255, 242, 165, ${0.45 + 0.45 * Math.sin(pt.phase * 2)})`;
+      } else if (pt.kind === 'bubble') {
+        ctx.fillStyle = pt.color || 'rgba(195, 244, 255, 0.45)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(0, 0, pt.size * 0.9, 0, Math.PI * 2);
+        ctx.arc(0, 0, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (pt.kind === 'crystal') {
+        ctx.fillStyle = pt.color || 'rgba(185, 222, 255, 0.82)';
+        ctx.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(pt.phase * 1.8));
+        ctx.beginPath();
+        ctx.moveTo(0, -pt.size * 1.2);
+        ctx.lineTo(pt.size * 0.75, 0);
+        ctx.lineTo(0, pt.size * 1.2);
+        ctx.lineTo(-pt.size * 0.75, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else if (pt.kind === 'ember') {
+        ctx.fillStyle = pt.color || 'rgba(255, 168, 92, 0.86)';
+        ctx.shadowColor = '#ff7b38';
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, pt.size * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isAwakenedSky) {
+        // 通關後晴空金色羽毛雨
+        ctx.fillStyle = 'rgba(255, 244, 182, 0.88)';
+        ctx.strokeStyle = 'rgba(230, 178, 52, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, pt.size * 2.1, pt.size * 0.7, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // 戰前紫金雷光星火
+        const isPurple = Math.sin(pt.phase) > 0;
+        ctx.fillStyle = isPurple ? 'rgba(208, 138, 255, 0.82)' : 'rgba(255, 226, 128, 0.85)';
+        ctx.shadowColor = isPurple ? '#c066ff' : '#ffd24d';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(0, 0, pt.size * 0.85, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // 祭風聖光祭壇戰前偶發紫金電弧
+    if (this.currentMapId === 'sky_altar' && !this.player?.awakened && Math.sin(this.time * 5.7) > 0.92) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(225, 175, 255, 0.78)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      const bx = 650 + ((Math.floor(this.time * 2) * 337) % 760);
+      ctx.moveTo(bx, 60);
+      ctx.lineTo(bx + 24, 170);
+      ctx.lineTo(bx - 18, 260);
+      ctx.lineTo(bx + 16, 360);
+      ctx.stroke();
       ctx.restore();
     }
   }
