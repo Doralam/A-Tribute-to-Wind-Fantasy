@@ -1,8 +1,6 @@
 /**
  * src/ui.js
- * 2009–2013 經典港台日系 MMORPG 介面疊加層
- * 包含：懷舊登入／開房大廳、左上狀態框、正上跑馬燈＋世界王血條、
- * 右上雷達小地圖、左下分頁聊天室、正下 F1-F8 技能快捷列、表情面板、鐵匠阿福衝裝爐。
+ * 天使風色幻想 Web — 雙端適配經典 RPG 介面、AVG 劇情對話框、自動尋路任務欄、大地圖與連線設定彈窗
  */
 
 import {
@@ -12,12 +10,22 @@ import {
   ENHANCE_TABLE,
   createPortraitDataUrl,
 } from './assetManifest.js';
+import {
+  PLAZA_AUTO_POS,
+  PRAIRIE_AUTO_POS,
+  BOSS_AUTO_POS,
+  STORY_NPCS,
+} from './story.js';
 
 function assetSrc(img) {
   if (!img) return '';
   if (img.src) return img.src;
   if (typeof img.toDataURL === 'function') return img.toDataURL();
   return '';
+}
+
+function isMobileViewport() {
+  return window.innerWidth <= 768 || ('ontouchstart' in window && window.innerWidth < 900);
 }
 
 export class GameUI {
@@ -28,9 +36,11 @@ export class GameUI {
     this.cb = callbacks || {};
 
     this.selectedClassId = 'maid';
-    this.chatTab = 'general'; // general | broadcast | system
+    this.chatTab = 'general';
     this.chatMessages = { general: [], broadcast: [], system: [] };
     this.chatTranslucent = false;
+    this.mobileChatOpen = false;
+    this.questCollapsed = false;
     this.emoteOpen = false;
     this.forgeOpen = false;
     this.forging = false;
@@ -40,6 +50,15 @@ export class GameUI {
     this.lastHud = null;
     this.connMode = { mode: 'local', roomCode: 'ANGEL-01' };
 
+    // AVG 對話狀態
+    this.avgQueue = [];
+    this.avgIndex = 0;
+    this.avgTyping = false;
+    this.avgFullText = '';
+    this.avgCharIdx = 0;
+    this.avgTimer = null;
+    this.avgOnComplete = null;
+
     this._renderSkeleton();
     this._bindEvents();
   }
@@ -47,10 +66,9 @@ export class GameUI {
   _renderSkeleton() {
     const classCardsHtml = CLASS_ORDER.map((cid) => {
       const c = CLASSES[cid];
-      const imgSrc = assetSrc(this.assets[c.spriteKey]);
       return `
         <button type="button" class="class-card ${cid === this.selectedClassId ? 'selected' : ''}" data-class="${cid}">
-          <img src="${imgSrc}" alt="${c.name}" draggable="false" />
+          <img src="${assetSrc(this.assets[c.spriteKey])}" alt="${c.name}" draggable="false" />
           <div class="class-card-name">${c.name}</div>
           <div class="class-card-title">${c.title}</div>
         </button>
@@ -62,126 +80,154 @@ export class GameUI {
     ).join('');
 
     this.root.innerHTML = `
-      <!-- 1. 登入／開房視窗 -->
+      <!-- 1. 登入頁（一屏即入・房間設定可摺疊） -->
       <div id="login-backdrop" class="login-backdrop">
         <div class="crystal-panel login-card">
           <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
           <div class="corner-gem bl"></div><div class="corner-gem br"></div>
           <div class="login-header">
             <div class="login-title">✦ 天使風色幻想 Web ✦</div>
-            <div class="login-badge">2.5D 懷舊日系 MMORPG・5 倍經驗私服連線版</div>
+            <div class="login-badge">天使城的誓言・5 倍經驗懷舊 MMORPG</div>
           </div>
 
           <div id="class-grid" class="class-grid">${classCardsHtml}</div>
           <div id="class-detail-bar" class="class-detail-bar"></div>
 
-          <div class="login-form-row">
-            <div class="form-group">
+          <div class="login-main-row">
+            <div class="form-group login-nick-group">
               <label for="input-nickname">角色暱稱</label>
               <input id="input-nickname" class="rpg-input" type="text" maxlength="12" placeholder="輸入你的勇者暱稱" />
             </div>
-            <div class="form-group">
-              <label for="input-room">分流房號（預設 ANGEL-01）</label>
-              <div class="room-input-row">
-                <input id="input-room" class="rpg-input" type="text" maxlength="12" placeholder="ANGEL-01" />
-                <button type="button" id="btn-create-room" class="rpg-btn blue" style="white-space:nowrap;">建立私人房</button>
-                <button type="button" id="btn-copy-login-link" class="rpg-btn" style="white-space:nowrap;" title="複製邀請連結">複製</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="login-actions">
-            <div>
-              <div id="login-conn-hint" class="login-hint">🟡 未設定 Firebase，將以本地多開測試模式啟動（開兩個分頁即可雙人連線）</div>
-              <button type="button" id="btn-reset-save" class="text-link-btn">重置本機角色存檔</button>
-            </div>
             <button type="button" id="btn-enter-game" class="rpg-btn login-enter-btn">✦ 進入天使城 ✦</button>
           </div>
-        </div>
-      </div>
 
-      <!-- 2. 左上角狀態框 -->
-      <div id="hud-status" class="crystal-panel hud-status hidden">
-        <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
-        <div class="corner-gem bl"></div><div class="corner-gem br"></div>
-        <div class="portrait-wrap">
-          <div class="portrait-frame"><img id="hud-portrait" alt="頭像" /></div>
-          <div id="hud-lv" class="lv-badge">LV.1</div>
-        </div>
-        <div class="status-info">
-          <div class="status-name-row">
-            <div id="hud-name" class="status-name">天使旅人</div>
-            <div id="hud-enh" class="enhance-pill">+0</div>
+          <div class="login-room-toggle">
+            <button type="button" id="btn-toggle-room-drawer" class="collapse-link-btn">🤝 與朋友開房連線 ▾</button>
+            <button type="button" id="btn-reset-save" class="text-link-btn">重置本機存檔</button>
           </div>
-          <div id="hud-title" class="status-title-sub">天使城侍從長</div>
 
-          <div class="bar-row"><div id="bar-hp" class="bar-fill hp" style="width:100%"></div><div class="bar-label"><span>HP</span><span id="txt-hp">360/360</span></div></div>
-          <div class="bar-row"><div id="bar-mp" class="bar-fill mp" style="width:100%"></div><div class="bar-label"><span>MP</span><span id="txt-mp">180/180</span></div></div>
-          <div class="bar-row"><div id="bar-exp" class="bar-fill exp" style="width:0%"></div><div class="bar-label"><span>EXP 5x</span><span id="txt-exp">0%</span></div></div>
-
-          <div class="res-strip">
-            <span id="res-gold">💰 5000</span>
-            <span id="res-stones">💎 6</span>
-            <span id="res-scrolls">📜 2</span>
+          <div id="room-drawer" class="room-drawer hidden">
+            <label for="input-room" style="font-size:11px;font-weight:900;color:#294666;">分流房號（預設 ANGEL-01）</label>
+            <div class="room-input-row">
+              <input id="input-room" class="rpg-input" type="text" maxlength="12" placeholder="ANGEL-01" />
+              <button type="button" id="btn-create-room" class="rpg-btn blue" style="padding:5px 10px;font-size:11.5px;">開私人房</button>
+              <button type="button" id="btn-copy-login-link" class="rpg-btn" style="padding:5px 10px;font-size:11.5px;">複製</button>
+            </div>
+            <div id="login-conn-note" class="login-conn-note">● 單機試玩模式（同瀏覽器開兩個分頁即可雙人連線）</div>
           </div>
         </div>
       </div>
 
-      <!-- 3. 正上方全服跑馬燈與世界王血條 -->
+      <!-- 2. 左上角：狀態框＋可收摺主線任務追蹤欄 -->
+      <div id="hud-left-stack" class="hud-left-stack hidden">
+        <div id="hud-status" class="crystal-panel hud-status">
+          <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
+          <div class="corner-gem bl"></div><div class="corner-gem br"></div>
+          <div class="portrait-wrap">
+            <div class="portrait-frame"><img id="hud-portrait" alt="頭像" /></div>
+            <div id="hud-lv" class="lv-badge">LV.1</div>
+          </div>
+          <div class="status-info">
+            <div class="status-name-row">
+              <div class="status-name-wrap">
+                <div id="hud-name" class="status-name">天使旅人</div>
+                <span id="hud-title-tag" class="status-title-tag hidden"></span>
+              </div>
+              <div id="hud-enh" class="enhance-pill">+0</div>
+            </div>
+            <div class="bar-row"><div id="bar-hp" class="bar-fill hp" style="width:100%"></div><div class="bar-label"><span>HP</span><span id="txt-hp">360/360</span></div></div>
+            <div class="bar-row"><div id="bar-mp" class="bar-fill mp" style="width:100%"></div><div class="bar-label"><span>MP</span><span id="txt-mp">180/180</span></div></div>
+            <div class="bar-row"><div id="bar-exp" class="bar-fill exp" style="width:0%"></div><div class="bar-label"><span>EXP</span><span id="txt-exp">0%</span></div></div>
+            <div class="res-strip">
+              <span id="res-gold">💰5000</span>
+              <span id="res-stones">💎6</span>
+              <span id="res-scrolls">📜2</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="hud-quest" class="hud-quest" title="點擊自動尋路前往目標">
+          <div class="quest-row-top">
+            <span id="quest-tag" class="quest-tag">序章</span>
+            <span id="quest-title" class="quest-title">命運之子的覺醒</span>
+            <span id="quest-prog" class="quest-prog">前往對話</span>
+            <button type="button" id="btn-quest-collapse" class="quest-toggle-btn" title="收摺／展開">▾</button>
+          </div>
+          <div class="quest-row-goal">
+            <span id="quest-goal">搵廣場「鐵匠阿福」報到</span>
+            <span class="quest-go-hint">尋路 ▸</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 正上方：全服跑馬燈＋動態世界王血條（只在草原／第四章出現） -->
       <div id="hud-top-center" class="hud-top-center hidden">
         <div id="marquee-banner" class="marquee-banner hidden">
           <span id="marquee-text" class="marquee-text"></span>
         </div>
-        <div id="boss-bar-panel" class="boss-bar-panel">
+        <div id="boss-bar-panel" class="boss-bar-panel hidden">
           <div class="boss-bar-header">
-            <span>👑 黃金熾天使波利王（世界王）</span>
-            <span id="boss-status-txt">Lv.20・出沒中</span>
+            <span class="boss-name-lbl">👑 黃金熾天使波利王</span>
+            <span id="boss-status-txt">Lv.20</span>
           </div>
           <div class="boss-hp-track">
             <div id="boss-hp-fill" class="boss-hp-fill" style="width:100%"></div>
-            <div id="boss-hp-num" class="boss-hp-num">9000 / 9000</div>
+            <div id="boss-hp-num" class="boss-hp-num">9000/9000</div>
           </div>
         </div>
       </div>
 
-      <!-- 4. 右上角雷達小地圖 -->
-      <div id="hud-minimap" class="crystal-panel hud-minimap hidden">
-        <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
-        <div class="corner-gem bl"></div><div class="corner-gem br"></div>
-        <div id="minimap-title" class="minimap-title">天使城．聖光廣場（5倍經驗分流）</div>
-        <div id="minimap-wrap" class="minimap-canvas-wrap" title="點擊小地圖快速移動">
-          <canvas id="minimap-canvas" width="214" height="120"></canvas>
+      <!-- 4. 右上角：雷達小地圖＋極細連線膠囊 -->
+      <div id="hud-right-stack" class="hud-right-stack hidden">
+        <div id="hud-minimap" class="crystal-panel hud-minimap">
+          <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
+          <div class="corner-gem bl"></div><div class="corner-gem br"></div>
+          <div class="minimap-head">
+            <div id="minimap-title" class="minimap-title">天使城廣場</div>
+            <button type="button" id="btn-mute" class="mini-icon-btn" title="靜音開關">🔊</button>
+          </div>
+          <div id="minimap-wrap" class="minimap-canvas-wrap" title="點擊展開大地圖／尋路">
+            <canvas id="minimap-canvas" width="180" height="101"></canvas>
+          </div>
+          <div class="minimap-legend">
+            <span>🟢我</span><span>🔵友</span><span>🟡NPC</span><span>💀王</span><span id="online-count">在線1</span>
+          </div>
         </div>
-        <div class="minimap-legend">
-          <span>🟢我</span><span>🔵隊友</span><span>🟡鐵匠</span><span>💀王</span><span id="online-count">在線 1</span>
-        </div>
-        <div class="minimap-controls">
-          <button type="button" id="btn-copy-room" class="rpg-btn blue mini-btn">複製房號</button>
-          <button type="button" id="btn-mute" class="rpg-btn mini-btn">🔊 音效</button>
-        </div>
-        <div id="conn-pill" class="conn-pill local">🟡 本地多開測試模式（開兩個分頁即可測試雙人連線）</div>
+        <button type="button" id="conn-capsule" class="conn-capsule" title="點擊檢視連線與邀請朋友">
+          <span class="conn-dot"></span>
+          <span id="conn-capsule-txt">單機試玩</span>
+        </button>
       </div>
 
-      <!-- 5. 左下角分頁聊天室 -->
+      <!-- 5. 左下角：聊天室（桌面展開 / 手機預設 1 行薄條） -->
+      <div id="mobile-chat-ticker" class="mobile-chat-ticker hidden">
+        <span id="ticker-text" class="ticker-text">歡迎降臨天使城！點擊任務欄即可自動尋路</span>
+        <button type="button" id="btn-ticker-expand" class="ticker-expand-btn">💬 展開</button>
+      </div>
       <div id="hud-chat" class="crystal-panel hud-chat hidden">
         <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
         <div class="corner-gem bl"></div><div class="corner-gem br"></div>
         <div class="chat-tabs">
           <button type="button" class="chat-tab active" data-tab="general">一般</button>
-          <button type="button" class="chat-tab" data-tab="broadcast">全服廣播</button>
-          <button type="button" class="chat-tab" data-tab="system">系統／掉寶</button>
-          <button type="button" id="btn-chat-alpha" class="chat-util-btn" title="切換半透明">半透</button>
+          <button type="button" class="chat-tab" data-tab="broadcast">廣播</button>
+          <button type="button" class="chat-tab" data-tab="system">系統</button>
+          <button type="button" id="btn-chat-alpha" class="chat-util-btn" title="半透明">半透</button>
+          <button type="button" id="btn-chat-close-mobile" class="chat-util-btn mobile-only-slot" style="margin-left:4px;">收起</button>
         </div>
         <div id="chat-log" class="chat-log"></div>
         <form id="chat-form" class="chat-input-row">
-          <input id="chat-input" class="rpg-input" type="text" maxlength="60" placeholder="按 Enter 吹水（頭頂彈對話氣泡）" />
-          <button type="submit" class="rpg-btn blue" style="padding:5px 10px;font-size:12px;">發送</button>
+          <input id="chat-input" class="rpg-input" type="text" maxlength="60" placeholder="輸入訊息吹水（頭頂彈氣泡）" />
+          <button type="submit" class="rpg-btn blue" style="padding:4px 10px;font-size:12px;">送出</button>
         </form>
       </div>
 
-      <!-- 6. 正下方 F1–F8 經典技能快捷列與表情面板 -->
+      <!-- 6. 正下方快捷列（手機單行 8 格絕不溢出，桌面經典 F1–F8） -->
       <div id="hud-hotbar-wrap" class="hud-hotbar-wrap hidden">
-        <div id="emote-picker" class="crystal-panel emote-picker hidden">${emotesHtml}</div>
+        <div id="emote-picker" class="crystal-panel emote-picker hidden">
+          ${emotesHtml}
+          <button type="button" id="btn-drawer-sit" class="emote-util-btn mobile-only-slot">🪑 坐下</button>
+          <button type="button" id="btn-drawer-blue" class="emote-util-btn mobile-only-slot">🔹 藍水(<span id="cnt-blue-m">30</span>)</button>
+        </div>
         <div class="crystal-panel hud-hotbar">
           <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
           <div class="corner-gem bl"></div><div class="corner-gem br"></div>
@@ -193,55 +239,115 @@ export class GameUI {
 
           <div class="hotbar-divider"></div>
 
-          <button type="button" class="slot-btn" id="btn-red-pot" title="紅水回復 HP (F5)"><span class="slot-key">F5</span><span class="slot-icon">🧪</span><span class="slot-sub" id="cnt-red">30</span></button>
-          <button type="button" class="slot-btn" id="btn-blue-pot" title="藍水回復 MP (F6)"><span class="slot-key">F6</span><span class="slot-icon">🔹</span><span class="slot-sub" id="cnt-blue">30</span></button>
-          <button type="button" class="slot-btn" id="btn-sit" title="坐下快速回魔 (F7 / Insert)"><span class="slot-key">F7</span><span class="slot-icon">🪑</span><span class="slot-sub">坐</span></button>
-          <button type="button" class="slot-btn" id="btn-autobot" title="一鍵私服內掛 (F8)"><span class="slot-key">F8</span><span class="slot-icon">🤖</span><span class="slot-sub">掛</span></button>
+          <button type="button" class="slot-btn" id="btn-red-pot" title="紅水回復 HP"><span class="slot-key">F5</span><span class="slot-icon">🧪</span><span class="slot-sub" id="cnt-red">30</span></button>
+          <button type="button" class="slot-btn desktop-only-slot" id="btn-blue-pot" title="藍水回復 MP"><span class="slot-key">F6</span><span class="slot-icon">🔹</span><span class="slot-sub" id="cnt-blue">30</span></button>
+          <button type="button" class="slot-btn desktop-only-slot" id="btn-sit" title="坐下回魔"><span class="slot-key">F7</span><span class="slot-icon">🪑</span><span class="slot-sub">坐</span></button>
+          <button type="button" class="slot-btn" id="btn-autobot" title="自動掛機"><span class="slot-key">F8</span><span class="slot-icon">🤖</span><span class="slot-sub">掛機</span></button>
 
           <div class="hotbar-divider"></div>
 
-          <button type="button" class="slot-btn" id="btn-open-forge" title="鐵匠阿福 +10 衝裝爐"><span class="slot-icon">⚒️</span><span class="slot-sub">強化</span></button>
-          <button type="button" class="slot-btn" id="btn-toggle-emote" title="頭頂動漫表情"><span class="slot-icon">😊</span><span class="slot-sub">表情</span></button>
+          <button type="button" class="slot-btn" id="btn-open-forge" title="鐵匠衝裝爐"><span class="slot-icon">⚒️</span><span class="slot-sub">衝裝</span></button>
+          <button type="button" class="slot-btn" id="btn-toggle-emote" title="坐下／藍水／表情"><span class="slot-icon">😊</span><span class="slot-sub">表情</span></button>
         </div>
       </div>
 
-      <!-- 7. 鐵匠阿福 +1~+10 衝裝爐視窗 -->
+      <!-- 7. 經典日系 AVG 劇情對話框 -->
+      <div id="avg-overlay" class="avg-overlay hidden">
+        <div class="avg-stage">
+          <div id="avg-portrait" class="avg-portrait left"><img id="avg-portrait-img" alt="立繪" /></div>
+          <div class="crystal-panel avg-box">
+            <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
+            <div class="corner-gem bl"></div><div class="corner-gem br"></div>
+            <div class="avg-head-row">
+              <div id="avg-speaker" class="avg-speaker">莉莉絲</div>
+              <button type="button" id="btn-avg-skip" class="rpg-btn rose avg-skip-btn">跳過 ⏭</button>
+            </div>
+            <div id="avg-text" class="avg-text"></div>
+            <div class="avg-next-hint">點擊繼續 ▼</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 8. 鐵匠阿福聖光衝裝爐彈窗（發光鍛造台＋圓形✕） -->
       <div id="forge-backdrop" class="modal-backdrop hidden">
-        <div class="crystal-panel forge-card">
+        <div class="crystal-panel modal-card">
           <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
           <div class="corner-gem bl"></div><div class="corner-gem br"></div>
-          <div class="forge-header">
-            <div class="forge-title">⚒️ 鐵匠阿福・聖光衝裝爐（+1 ~ +10）</div>
-            <button type="button" id="btn-close-forge" class="rpg-btn rose" style="padding:3px 10px;">關閉</button>
+          <div class="modal-header">
+            <div class="modal-title">⚒️ 鐵匠阿福・聖光衝裝爐</div>
+            <button type="button" id="btn-close-forge" class="circle-close-btn" aria-label="關閉">✕</button>
           </div>
 
-          <div class="forge-body">
+          <div class="forge-stage">
             <div id="forge-npc-box" class="forge-npc">
               <img src="${assetSrc(this.assets.npc_blacksmith)}" alt="鐵匠阿福" />
-              <div style="font-size:11px;font-weight:900;color:#5e3408;">叮叮噹噹～包準發光！</div>
             </div>
-            <div id="forge-stats" class="forge-stats"></div>
+            <div id="forge-pedestal" class="forge-pedestal"></div>
           </div>
+
+          <div id="forge-cost-grid" class="forge-cost-grid"></div>
 
           <div id="forge-milestones" class="forge-milestones">
             <div class="milestone-tag" data-ms="5">+5<br/>蒼藍靈光</div>
             <div class="milestone-tag" data-ms="7">+7<br/>聖金光環</div>
             <div class="milestone-tag" data-ms="9">+9<br/>紫炎粒子</div>
-            <div class="milestone-tag" data-ms="10">+10<br/>熾天使之翼</div>
+            <div class="milestone-tag" data-ms="10">+10<br/>熾天使翼</div>
           </div>
 
           <label class="forge-protect-row">
             <input type="checkbox" id="chk-protect" />
-            <span>使用【防爆守護卷】保護（失敗不歸零，持有：<strong id="forge-scroll-cnt">0</strong> 張）</span>
+            <span>使用【防爆守護卷】免歸零（持有：<strong id="forge-scroll-cnt">0</strong> 張）</span>
           </label>
 
-          <div class="forge-progress-wrap">
-            <div id="forge-progress-fill" class="forge-progress-fill"></div>
-          </div>
+          <div class="forge-progress-wrap"><div id="forge-progress-fill" class="forge-progress-fill"></div></div>
           <div id="forge-result" class="forge-result">準備好就可以敲落去喇！(+1~+4 必成)</div>
 
-          <div style="display:flex;justify-content:center;gap:10px;">
+          <div style="display:flex;justify-content:center;">
             <button type="button" id="btn-do-forge" class="rpg-btn" style="padding:9px 28px;font-size:15px;">🔨 開始強化</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 9. 連線與邀請設定視窗 -->
+      <div id="conn-modal-backdrop" class="modal-backdrop hidden">
+        <div class="crystal-panel modal-card" style="width:min(380px,92vw);">
+          <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
+          <div class="corner-gem bl"></div><div class="corner-gem br"></div>
+          <div class="modal-header">
+            <div class="modal-title">🌐 連線與邀請朋友</div>
+            <button type="button" id="btn-close-conn" class="circle-close-btn" aria-label="關閉">✕</button>
+          </div>
+          <div id="conn-modal-status" style="font-size:12px;font-weight:700;color:#274463;margin-bottom:10px;line-height:1.5;"></div>
+          <div class="form-group">
+            <label for="modal-room-input">目前房號</label>
+            <div class="room-input-row">
+              <input id="modal-room-input" class="rpg-input" type="text" maxlength="12" />
+              <button type="button" id="btn-copy-room" class="rpg-btn blue" style="padding:6px 12px;font-size:12px;">複製連結</button>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:center;margin-top:10px;">
+            <button type="button" id="btn-modal-switch-room" class="rpg-btn">切換／重連此房間</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 10. 互動大地圖視窗 -->
+      <div id="bigmap-backdrop" class="modal-backdrop hidden">
+        <div class="crystal-panel modal-card" style="width:min(520px,95vw);">
+          <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
+          <div class="corner-gem bl"></div><div class="corner-gem br"></div>
+          <div class="modal-header">
+            <div class="modal-title">🗺️ 天使城・彩虹草原地圖</div>
+            <button type="button" id="btn-close-bigmap" class="circle-close-btn" aria-label="關閉">✕</button>
+          </div>
+          <div id="bigmap-wrap" class="bigmap-wrap" title="點擊地圖任意處自動尋路">
+            <canvas id="bigmap-canvas" width="480" height="270"></canvas>
+          </div>
+          <div class="quick-travel-grid">
+            <button type="button" class="rpg-btn blue" data-travel="plaza">🏛️ 聖光廣場</button>
+            <button type="button" class="rpg-btn" data-travel="blacksmith">⚒️ 鐵匠阿福</button>
+            <button type="button" class="rpg-btn blue" data-travel="prairie">🌿 彩虹草原</button>
+            <button type="button" class="rpg-btn rose" data-travel="boss">👑 世界王祭壇</button>
           </div>
         </div>
       </div>
@@ -253,7 +359,7 @@ export class GameUI {
   }
 
   _bindEvents() {
-    // 選擇職業
+    // 選職業
     this.root.querySelectorAll('.class-card').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.audio?.playClick();
@@ -265,43 +371,47 @@ export class GameUI {
       });
     });
 
-    // 建私人房
+    // 摺疊房間設定
+    this.root.querySelector('#btn-toggle-room-drawer').addEventListener('click', (e) => {
+      this.audio?.playClick();
+      const drawer = this.root.querySelector('#room-drawer');
+      const hidden = drawer.classList.toggle('hidden');
+      e.currentTarget.textContent = hidden ? '🤝 與朋友開房連線 ▾' : '🤝 與朋友開房連線 ▴';
+    });
+
+    // 生成私人房
     this.root.querySelector('#btn-create-room').addEventListener('click', () => {
       this.audio?.playClick();
       const code = this._generateRoomCode();
       this.root.querySelector('#input-room').value = code;
-      const hint = this.root.querySelector('#login-conn-hint');
-      if (hint) {
-        hint.textContent = `✨ 已建立私人房號：${code}（按「複製」即可分享邀請連結 ?room=${code} 俾朋友）`;
-      }
-      this.addChat('system', `已生成私人房號：${code}（按「複製」可分享連結俾朋友！）`);
+      this.root.querySelector('#login-conn-note').textContent = `✨ 已建立私人房 ${code}，按「複製」即可分享連結俾朋友`;
     });
 
-    // 複製邀請連結
     const copyAction = (ev) => {
       this.audio?.playClick();
       const btn = ev?.currentTarget;
-      const roomVal = (this.root.querySelector('#input-room').value || this.connMode.roomCode || 'ANGEL-01').trim().toUpperCase();
+      const roomVal = (
+        this.root.querySelector('#modal-room-input')?.value ||
+        this.root.querySelector('#input-room')?.value ||
+        this.connMode.roomCode ||
+        'ANGEL-01'
+      ).trim().toUpperCase();
       this.cb.onCopyInvite?.(roomVal);
       if (btn) {
         if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
         btn.textContent = '已複製 ✓';
         clearTimeout(btn._copyTimer);
-        btn._copyTimer = setTimeout(() => {
-          btn.textContent = btn.dataset.origLabel;
-        }, 1800);
+        btn._copyTimer = setTimeout(() => { btn.textContent = btn.dataset.origLabel; }, 1600);
       }
     };
     this.root.querySelector('#btn-copy-login-link').addEventListener('click', copyAction);
     this.root.querySelector('#btn-copy-room').addEventListener('click', copyAction);
 
-    // 重置本機存檔
     this.root.querySelector('#btn-reset-save').addEventListener('click', () => {
       this.audio?.playClick();
       this.cb.onResetSave?.();
     });
 
-    // 進入遊戲
     this.root.querySelector('#btn-enter-game').addEventListener('click', () => {
       this.audio?.unlock();
       this.audio?.playClick();
@@ -310,7 +420,69 @@ export class GameUI {
       this.cb.onEnterGame?.({ nickname, classId: this.selectedClassId, roomCode });
     });
 
-    // 聊天分頁
+    // 主線任務欄：收摺 vs 點擊自動尋路
+    this.root.querySelector('#btn-quest-collapse').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio?.playClick();
+      this.questCollapsed = !this.questCollapsed;
+      this.root.querySelector('#hud-quest').classList.toggle('collapsed', this.questCollapsed);
+      e.currentTarget.textContent = this.questCollapsed ? '▸' : '▾';
+    });
+    this.root.querySelector('#hud-quest').addEventListener('click', () => {
+      this.audio?.unlock();
+      this.audio?.playClick();
+      this.cb.onQuestTrackerClick?.();
+    });
+
+    // 連線膠囊視窗
+    this.root.querySelector('#conn-capsule').addEventListener('click', () => {
+      this.audio?.playClick();
+      this.root.querySelector('#modal-room-input').value = this.connMode.roomCode;
+      this.root.querySelector('#conn-modal-status').textContent = this.connMode.mode === 'firebase'
+        ? `🟢 全球即時連線中（Firebase Realtime DB）。分享連結即可與朋友同房冒險、打世界王！`
+        : `🟡 目前為單機／本地多開測試模式（未填入 Firebase 設定）。同瀏覽器開兩個分頁輸入同房號即可測試雙人同步。`;
+      this.root.querySelector('#conn-modal-backdrop').classList.remove('hidden');
+    });
+    this.root.querySelector('#btn-close-conn').addEventListener('click', () => {
+      this.audio?.playClick();
+      this.root.querySelector('#conn-modal-backdrop').classList.add('hidden');
+    });
+    this.root.querySelector('#btn-modal-switch-room').addEventListener('click', () => {
+      this.audio?.playClick();
+      const rc = (this.root.querySelector('#modal-room-input').value || 'ANGEL-01').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'ANGEL-01';
+      this.root.querySelector('#conn-modal-backdrop').classList.add('hidden');
+      this.cb.onSwitchRoom?.(rc);
+    });
+
+    // 小地圖點擊：桌面直接尋路／手機或點擊展開互動大地圖
+    this.root.querySelector('#minimap-wrap').addEventListener('click', () => {
+      this.audio?.playClick();
+      this.root.querySelector('#bigmap-backdrop').classList.remove('hidden');
+      if (this._lastMapData) this._drawMapCanvas(this.root.querySelector('#bigmap-canvas'), this._lastMapData, true);
+    });
+    this.root.querySelector('#btn-close-bigmap').addEventListener('click', () => {
+      this.audio?.playClick();
+      this.root.querySelector('#bigmap-backdrop').classList.add('hidden');
+    });
+    this.root.querySelector('#bigmap-wrap').addEventListener('click', (e) => {
+      const c = this.root.querySelector('#bigmap-canvas');
+      const r = c.getBoundingClientRect();
+      this.root.querySelector('#bigmap-backdrop').classList.add('hidden');
+      this.cb.onMinimapClick?.((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    });
+    this.root.querySelectorAll('[data-travel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio?.playClick();
+        this.root.querySelector('#bigmap-backdrop').classList.add('hidden');
+        const dest = btn.dataset.travel;
+        if (dest === 'plaza') this.cb.onQuickTravel?.(PLAZA_AUTO_POS.x, PLAZA_AUTO_POS.y, false);
+        else if (dest === 'blacksmith') this.cb.onQuickTravel?.(STORY_NPCS.blacksmith.x - 66, STORY_NPCS.blacksmith.y + 30, true, 'blacksmith');
+        else if (dest === 'prairie') this.cb.onQuickTravel?.(PRAIRIE_AUTO_POS.x, PRAIRIE_AUTO_POS.y, true);
+        else if (dest === 'boss') this.cb.onQuickTravel?.(BOSS_AUTO_POS.x, BOSS_AUTO_POS.y, true);
+      });
+    });
+
+    // 聊天室
     this.root.querySelectorAll('.chat-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.audio?.playClick();
@@ -319,29 +491,34 @@ export class GameUI {
         this._renderChatLog();
       });
     });
-
-    // 半透明切換
     this.root.querySelector('#btn-chat-alpha').addEventListener('click', () => {
       this.audio?.playClick();
       this.chatTranslucent = !this.chatTranslucent;
       this.root.querySelector('#hud-chat').classList.toggle('translucent', this.chatTranslucent);
     });
-
-    // 發送聊天
+    this.root.querySelector('#btn-ticker-expand').addEventListener('click', () => {
+      this.audio?.playClick();
+      this.mobileChatOpen = true;
+      this.root.querySelector('#hud-chat').classList.add('mobile-open');
+      this.root.querySelector('#mobile-chat-ticker').classList.add('hidden');
+    });
+    this.root.querySelector('#btn-chat-close-mobile').addEventListener('click', () => {
+      this.audio?.playClick();
+      this.mobileChatOpen = false;
+      this.root.querySelector('#hud-chat').classList.remove('mobile-open');
+      this.root.querySelector('#mobile-chat-ticker').classList.remove('hidden');
+    });
     this.root.querySelector('#chat-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const input = this.root.querySelector('#chat-input');
       const text = input.value.trim();
-      if (!text) {
-        input.blur();
-        return;
-      }
+      if (!text) { input.blur(); return; }
       input.value = '';
       input.blur();
       this.cb.onSendChat?.(text);
     });
 
-    // 技能快捷鍵
+    // 快捷列
     this.root.querySelectorAll('[data-skill]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.audio?.unlock();
@@ -352,12 +529,18 @@ export class GameUI {
     this.root.querySelector('#btn-blue-pot').addEventListener('click', () => this.cb.onBluePotion?.());
     this.root.querySelector('#btn-sit').addEventListener('click', () => this.cb.onToggleSit?.());
     this.root.querySelector('#btn-autobot').addEventListener('click', () => this.cb.onToggleAutoBot?.());
+    this.root.querySelector('#btn-drawer-sit').addEventListener('click', () => {
+      this.cb.onToggleSit?.();
+      this._closeEmoteDrawer();
+    });
+    this.root.querySelector('#btn-drawer-blue').addEventListener('click', () => {
+      this.cb.onBluePotion?.();
+      this._closeEmoteDrawer();
+    });
     this.root.querySelector('#btn-mute').addEventListener('click', () => {
       this.audio?.toggleMute();
       this._updateMuteBtn();
     });
-
-    // 表情面板
     this.root.querySelector('#btn-toggle-emote').addEventListener('click', () => {
       this.audio?.playClick();
       this.emoteOpen = !this.emoteOpen;
@@ -366,21 +549,23 @@ export class GameUI {
     this.root.querySelectorAll('.emote-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.cb.onEmote?.(btn.dataset.emote);
-        this.emoteOpen = false;
-        this.root.querySelector('#emote-picker').classList.add('hidden');
+        this._closeEmoteDrawer();
       });
     });
 
-    // 點擊雷達小地圖移動
-    this.root.querySelector('#minimap-wrap').addEventListener('click', (e) => {
-      const canvas = this.root.querySelector('#minimap-canvas');
-      const rect = canvas.getBoundingClientRect();
-      const rx = (e.clientX - rect.left) / rect.width;
-      const ry = (e.clientY - rect.top) / rect.height;
-      this.cb.onMinimapClick?.(rx, ry);
+    // AVG 劇情對話框互動
+    this.root.querySelector('#avg-overlay').addEventListener('click', (e) => {
+      if (e.target.closest('#btn-avg-skip')) return;
+      this.audio?.unlock();
+      this._advanceAvg();
+    });
+    this.root.querySelector('#btn-avg-skip').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio?.playClick();
+      this._finishAvg();
     });
 
-    // 鐵匠衝裝爐
+    // 衝裝爐
     this.root.querySelector('#btn-open-forge').addEventListener('click', () => {
       this.audio?.playClick();
       this.openForge();
@@ -396,6 +581,11 @@ export class GameUI {
     this.root.querySelector('#btn-do-forge').addEventListener('click', () => this._startForgeSequence());
   }
 
+  _closeEmoteDrawer() {
+    this.emoteOpen = false;
+    this.root.querySelector('#emote-picker').classList.add('hidden');
+  }
+
   _generateRoomCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     let s = '';
@@ -406,13 +596,11 @@ export class GameUI {
   _refreshClassDetail() {
     const c = CLASSES[this.selectedClassId];
     if (!c) return;
-    const bar = this.root.querySelector('#class-detail-bar');
-    bar.innerHTML = `
+    this.root.querySelector('#class-detail-bar').innerHTML = `
       <div><strong>${c.name}</strong>・${c.bio}</div>
       <div class="class-stat-pills">
         <span class="stat-pill">HP ${c.baseStats.hp}</span>
         <span class="stat-pill">ATK ${c.baseStats.atk}</span>
-        <span class="stat-pill">MP ${c.baseStats.mp}</span>
         <span class="stat-pill">爆擊 ${Math.round(c.baseStats.crit * 100)}%</span>
       </div>
     `;
@@ -420,7 +608,7 @@ export class GameUI {
 
   _updateMuteBtn() {
     const btn = this.root.querySelector('#btn-mute');
-    if (btn) btn.textContent = this.audio?.isMuted() ? '🔇 靜音' : '🔊 音效';
+    if (btn) btn.textContent = this.audio?.isMuted() ? '🔇' : '🔊';
   }
 
   prefillLogin({ nickname, classId, roomCode, isFirebase }) {
@@ -433,57 +621,153 @@ export class GameUI {
       });
       this._refreshClassDetail();
     }
-    const hint = this.root.querySelector('#login-conn-hint');
-    if (hint) {
-      hint.textContent = isFirebase
-        ? '🟢 已偵測到 Firebase Realtime Database 設定，進入即開啟全球即時連線！'
-        : '🟡 未設定 Firebase，將自動啟用「本地多開測試模式（開兩個分頁即可測試雙人連線）」';
+    const note = this.root.querySelector('#login-conn-note');
+    if (note) {
+      note.textContent = isFirebase
+        ? '🟢 已連線 Firebase Realtime Database，進入即享全球同步！'
+        : '● 單機試玩模式（同瀏覽器開兩個分頁即可測試雙人連線）';
     }
   }
 
   enterGameView(classId) {
     this.root.querySelector('#login-backdrop').classList.add('hidden');
-    ['#hud-status', '#hud-top-center', '#hud-minimap', '#hud-chat', '#hud-hotbar-wrap'].forEach((sel) => {
+    ['#hud-left-stack', '#hud-top-center', '#hud-right-stack', '#hud-chat', '#hud-hotbar-wrap'].forEach((sel) => {
       this.root.querySelector(sel).classList.remove('hidden');
     });
+    if (isMobileViewport() && !this.mobileChatOpen) {
+      this.root.querySelector('#mobile-chat-ticker').classList.remove('hidden');
+    } else {
+      this.root.querySelector('#mobile-chat-ticker').classList.add('hidden');
+    }
 
     const cls = CLASSES[classId] || CLASSES.maid;
-    const portrait = createPortraitDataUrl(this.assets[cls.spriteKey], cls.spriteKey);
-    this.root.querySelector('#hud-portrait').src = portrait;
-    this.root.querySelector('#hud-title').textContent = cls.title;
-
+    this.root.querySelector('#hud-portrait').src = createPortraitDataUrl(this.assets[cls.spriteKey], cls.spriteKey);
     cls.skills.forEach((sk, i) => {
       this.root.querySelector(`#sk-ic-${i}`).textContent = sk.icon;
       const slot = this.root.querySelector(`[data-skill="${i}"]`);
-      if (slot) slot.title = `${sk.key} ${sk.name}（MP ${sk.mpCost}）：${sk.desc}`;
+      if (slot) slot.title = `${sk.name}（MP ${sk.mpCost}）：${sk.desc}`;
     });
     this._renderChatLog();
   }
 
   setConnectionStatus({ mode, roomCode }) {
     this.connMode = { mode, roomCode };
-    const pill = this.root.querySelector('#conn-pill');
-    if (!pill) return;
-    if (mode === 'firebase') {
-      pill.className = 'conn-pill firebase';
-      pill.textContent = `🟢 全球即時連線中・房號 ${roomCode}`;
-    } else {
-      pill.className = 'conn-pill local';
-      pill.textContent = `🟡 本地多開測試模式（房號 ${roomCode}・開兩個分頁即可測試雙人連線）`;
-    }
+    const cap = this.root.querySelector('#conn-capsule');
+    const txt = this.root.querySelector('#conn-capsule-txt');
+    if (!cap || !txt) return;
+    cap.classList.toggle('firebase', mode === 'firebase');
+    txt.textContent = mode === 'firebase' ? `房號 ${roomCode}` : `單機試玩・${roomCode}`;
+  }
+
+  updateQuestTracker(info) {
+    if (!info) return;
+    this.root.querySelector('#quest-tag').textContent = info.chapterTag;
+    this.root.querySelector('#quest-title').textContent = info.title;
+    this.root.querySelector('#quest-prog').textContent = info.progressText;
+    this.root.querySelector('#quest-goal').textContent = info.goalText;
+  }
+
+  setBossBarVisible(visible) {
+    const el = this.root.querySelector('#boss-bar-panel');
+    if (el) el.classList.toggle('hidden', !visible);
   }
 
   focusChat() {
-    const input = this.root.querySelector('#chat-input');
-    if (input) input.focus();
+    if (isMobileViewport()) {
+      this.mobileChatOpen = true;
+      this.root.querySelector('#hud-chat').classList.add('mobile-open');
+      this.root.querySelector('#mobile-chat-ticker').classList.add('hidden');
+    }
+    this.root.querySelector('#chat-input')?.focus();
   }
 
+  // ------ AVG 劇情對話系統 ------
+  playDialogue(lines, onComplete) {
+    if (!lines || !lines.length) {
+      if (onComplete) onComplete();
+      return;
+    }
+    this.avgQueue = lines;
+    this.avgIndex = 0;
+    this.avgOnComplete = onComplete || null;
+    this.root.querySelector('#avg-overlay').classList.remove('hidden');
+    this.cb.onDialogueState?.(true);
+    this._showAvgLine(0);
+  }
+
+  _showAvgLine(idx) {
+    const line = this.avgQueue[idx];
+    if (!line) {
+      this._finishAvg();
+      return;
+    }
+    clearInterval(this.avgTimer);
+    this.avgFullText = line.text;
+    this.avgCharIdx = 0;
+    this.avgTyping = true;
+
+    const pBox = this.root.querySelector('#avg-portrait');
+    pBox.className = `avg-portrait ${line.side === 'right' ? 'right' : 'left'}`;
+    this.root.querySelector('#avg-portrait-img').src = createPortraitDataUrl(
+      this.assets[line.portraitKey],
+      `${line.portraitKey}_avg`,
+    );
+    this.root.querySelector('#avg-speaker').textContent = line.speaker;
+    const textEl = this.root.querySelector('#avg-text');
+    textEl.textContent = '';
+
+    this.avgTimer = setInterval(() => {
+      this.avgCharIdx += 1;
+      textEl.textContent = this.avgFullText.slice(0, this.avgCharIdx);
+      if (this.avgCharIdx % 3 === 0) this.audio?.playDialogueTick();
+      if (this.avgCharIdx >= this.avgFullText.length) {
+        clearInterval(this.avgTimer);
+        this.avgTyping = false;
+      }
+    }, 26);
+  }
+
+  _advanceAvg() {
+    if (this.avgTyping) {
+      clearInterval(this.avgTimer);
+      this.avgTyping = false;
+      this.root.querySelector('#avg-text').textContent = this.avgFullText;
+      return;
+    }
+    this.avgIndex += 1;
+    if (this.avgIndex >= this.avgQueue.length) {
+      this._finishAvg();
+    } else {
+      this._showAvgLine(this.avgIndex);
+    }
+  }
+
+  _finishAvg() {
+    clearInterval(this.avgTimer);
+    this.avgTyping = false;
+    this.avgQueue = [];
+    this.root.querySelector('#avg-overlay').classList.add('hidden');
+    this.cb.onDialogueState?.(false);
+    const cb = this.avgOnComplete;
+    this.avgOnComplete = null;
+    if (cb) cb();
+  }
+
+  // ------ HUD 更新 ------
   updateHud(snap) {
     if (!snap) return;
     this.lastHud = snap;
 
     this.root.querySelector('#hud-lv').textContent = `LV.${snap.lv}`;
     this.root.querySelector('#hud-name').textContent = snap.name;
+    const titleTag = this.root.querySelector('#hud-title-tag');
+    if (snap.title) {
+      titleTag.textContent = snap.title;
+      titleTag.classList.remove('hidden');
+    } else {
+      titleTag.classList.add('hidden');
+    }
+
     const enhEl = this.root.querySelector('#hud-enh');
     enhEl.textContent = `+${snap.enhance}`;
     enhEl.classList.toggle('wing', snap.enhance >= 10);
@@ -497,18 +781,18 @@ export class GameUI {
     this.root.querySelector('#bar-exp').style.width = `${expPct}%`;
     this.root.querySelector('#txt-hp').textContent = `${snap.hp}/${snap.maxHp}`;
     this.root.querySelector('#txt-mp').textContent = `${snap.mp}/${snap.maxMp}`;
-    this.root.querySelector('#txt-exp').textContent = `${expPct.toFixed(1)}%`;
+    this.root.querySelector('#txt-exp').textContent = `${expPct.toFixed(0)}%`;
 
-    this.root.querySelector('#res-gold').textContent = `💰 ${snap.gold}`;
-    this.root.querySelector('#res-stones').textContent = `💎 ${snap.stones}`;
-    this.root.querySelector('#res-scrolls').textContent = `📜 ${snap.scrolls}`;
+    this.root.querySelector('#res-gold').textContent = `💰${snap.gold}`;
+    this.root.querySelector('#res-stones').textContent = `💎${snap.stones}`;
+    this.root.querySelector('#res-scrolls').textContent = `📜${snap.scrolls}`;
 
     this.root.querySelector('#cnt-red').textContent = String(snap.redPotions);
     this.root.querySelector('#cnt-blue').textContent = String(snap.bluePotions);
+    this.root.querySelector('#cnt-blue-m').textContent = String(snap.bluePotions);
     this.root.querySelector('#btn-sit').classList.toggle('active-toggle', Boolean(snap.sitting));
     this.root.querySelector('#btn-autobot').classList.toggle('active-toggle', Boolean(snap.autoBot));
 
-    // 扇形冷卻遮罩 (conic-gradient)
     for (let i = 0; i < 4; i++) {
       const cd = snap.skillCooldowns[i] || 0;
       const mx = Math.max(0.01, snap.skillMaxCooldowns[i] || 1);
@@ -523,18 +807,15 @@ export class GameUI {
       }
     }
 
-    // 世界王血條
     const bossPct = snap.boss.alive ? Math.max(0, Math.min(100, (snap.boss.hp / snap.boss.maxHp) * 100)) : 0;
     this.root.querySelector('#boss-hp-fill').style.width = `${bossPct}%`;
     this.root.querySelector('#boss-hp-num').textContent = snap.boss.alive
-      ? `${snap.boss.hp} / ${snap.boss.maxHp}`
-      : `討伐完成・${snap.boss.respawnSec} 秒後降臨`;
-    this.root.querySelector('#boss-status-txt').textContent = snap.boss.alive
-      ? 'Lv.20・熾天使祭壇出沒中！'
-      : `倒數 ${snap.boss.respawnSec}s 重生`;
+      ? `${snap.boss.hp}/${snap.boss.maxHp}`
+      : `${snap.boss.respawnSec}s 後降臨`;
+    this.root.querySelector('#boss-status-txt').textContent = snap.boss.alive ? 'Lv.20' : `倒數 ${snap.boss.respawnSec}s`;
 
-    this.root.querySelector('#online-count').textContent = `在線 ${snap.onlineCount}`;
-    this.root.querySelector('#minimap-title').textContent = snap.zoneName || '天使城．聖光廣場（5倍經驗分流）';
+    this.root.querySelector('#online-count').textContent = `在線${snap.onlineCount}`;
+    this.root.querySelector('#minimap-title').textContent = isMobileViewport() ? snap.shortZone : snap.zoneName;
 
     if (this.forgeOpen && !this.forging) {
       this._refreshForgePanel();
@@ -542,54 +823,58 @@ export class GameUI {
   }
 
   drawMinimap(data) {
-    const canvas = this.root.querySelector('#minimap-canvas');
+    this._lastMapData = data;
+    this._drawMapCanvas(this.root.querySelector('#minimap-canvas'), data, false);
+    const bigOpen = !this.root.querySelector('#bigmap-backdrop').classList.contains('hidden');
+    if (bigOpen) {
+      this._drawMapCanvas(this.root.querySelector('#bigmap-canvas'), data, true);
+    }
+  }
+
+  _drawMapCanvas(canvas, data, showLabels) {
     if (!canvas || !data) return;
     const ctx = canvas.getContext('2d');
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
-
     if (this.assets.map_angel_city) {
       ctx.drawImage(this.assets.map_angel_city, 0, 0, w, h);
     }
-
     const sx = w / data.worldW;
     const sy = h / data.worldH;
 
-    // 鐵匠黃點
-    ctx.fillStyle = '#ffe04d';
-    ctx.strokeStyle = '#633c00';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(data.blacksmith.x * sx, data.blacksmith.y * sy, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // 世界王紅骷髏
-    if (data.boss) {
-      ctx.font = data.boss.alive ? '12px sans-serif' : '9px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ff384c';
-      ctx.fillText('💀', data.boss.x * sx, data.boss.y * sy + 4);
+    // NPC 黃點
+    for (const npc of data.npcs || [data.blacksmith]) {
+      ctx.fillStyle = npc.id === 'blacksmith' ? '#ffda44' : '#9cf2ff';
+      ctx.strokeStyle = '#5c3400';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(npc.x * sx, npc.y * sy, showLabels ? 6 : 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
-
-    // 朋友藍點
+    // 世界王骷髏
+    if (data.boss) {
+      ctx.font = showLabels ? '16px sans-serif' : '11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('💀', data.boss.x * sx, data.boss.y * sy + 5);
+    }
+    // 隊友藍點
     for (const r of data.remotes) {
       ctx.fillStyle = '#38a3ff';
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(r.x * sx, r.y * sy, 4, 0, Math.PI * 2);
+      ctx.arc(r.x * sx, r.y * sy, showLabels ? 5.5 : 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
-
     // 自己綠點
     ctx.fillStyle = '#34f577';
     ctx.strokeStyle = '#0e4f23';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(data.self.x * sx, data.self.y * sy, 4.8, 0, Math.PI * 2);
+    ctx.arc(data.self.x * sx, data.self.y * sy, showLabels ? 6.5 : 4.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
@@ -602,6 +887,8 @@ export class GameUI {
       this.chatMessages.general.push(entry);
       if (this.chatMessages.general.length > 80) this.chatMessages.general.shift();
     }
+    const ticker = this.root.querySelector('#ticker-text');
+    if (ticker) ticker.textContent = sender ? `${sender}：${text}` : text;
     this._renderChatLog();
   }
 
@@ -620,7 +907,7 @@ export class GameUI {
   }
 
   enqueueBroadcast(text) {
-    this.addChat('broadcast', text, '【全服公告】');
+    this.addChat('broadcast', text, '【全服】');
     this.broadcastQueue.push(text);
     this._pumpBroadcast();
   }
@@ -632,19 +919,14 @@ export class GameUI {
     const banner = this.root.querySelector('#marquee-banner');
     const txt = this.root.querySelector('#marquee-text');
     banner.classList.remove('hidden');
-    // Reset animation cleanly
     txt.style.animation = 'none';
     void txt.offsetWidth;
     txt.textContent = `📣 ${text}`;
     txt.style.animation = '';
-
     setTimeout(() => {
       this.broadcastPlaying = false;
-      if (this.broadcastQueue.length > 0) {
-        this._pumpBroadcast();
-      } else {
-        banner.classList.add('hidden');
-      }
+      if (this.broadcastQueue.length > 0) this._pumpBroadcast();
+      else banner.classList.add('hidden');
     }, 10500);
   }
 
@@ -654,7 +936,7 @@ export class GameUI {
     this.root.querySelector('#forge-backdrop').classList.remove('hidden');
     this.root.querySelector('#forge-progress-fill').style.width = '0%';
     this.root.querySelector('#forge-result').className = 'forge-result';
-    this.root.querySelector('#forge-result').textContent = '準備好就可以敲落去喇！(+1~+4 必成，+10 解鎖天使翼)';
+    this.root.querySelector('#forge-result').textContent = '準備好就可以敲落去喇！(+1~+4 必成)';
     this._refreshForgePanel();
   }
 
@@ -679,33 +961,42 @@ export class GameUI {
     chk.disabled = !next || enh < 4 || snap.scrolls <= 0;
 
     this.root.querySelectorAll('.milestone-tag').forEach((el) => {
-      const ms = Number(el.dataset.ms);
-      el.classList.toggle('reached', enh >= ms);
+      el.classList.toggle('reached', enh >= Number(el.dataset.ms));
     });
 
-    const statsEl = this.root.querySelector('#forge-stats');
+    const auraTxt = enh >= 10 ? '✨ 熾天使之翼' : enh >= 9 ? '🔥 紫炎粒子' : enh >= 7 ? '🌟 聖金光環' : enh >= 5 ? '💠 蒼藍靈光' : '凡品微光';
+    const ped = this.root.querySelector('#forge-pedestal');
+    const costGrid = this.root.querySelector('#forge-cost-grid');
     const btn = this.root.querySelector('#btn-do-forge');
+
     if (!next) {
-      statsEl.innerHTML = `
-        <div class="forge-weapon-line">✨ ${cls.weaponName} +10（神話滿階）</div>
-        <div>🎉 恭喜！你嘅武器已經覺醒<strong>熾天使之翼</strong>！</div>
-        <div>全房朋友即時見到你背後發光拍翼！</div>
+      ped.innerHTML = `
+        <div class="forge-weapon-name">⚔️ ${cls.weaponName}</div>
+        <div class="forge-big-level">+10 滿階</div>
+        <div class="forge-aura-badge">${auraTxt}</div>
       `;
+      costGrid.innerHTML = `<div class="cost-pill" style="grid-column:span 2;justify-content:center;">🎉 已覺醒最高階熾天使之翼！</div>`;
       btn.disabled = true;
-      btn.textContent = '已達最高 +10';
+      btn.textContent = '已達 +10 巔峰';
       return;
     }
 
-    const canAfford = snap.gold >= next.gold && snap.stones >= next.stones;
-    const riskTxt = next.rate >= 1.0 ? '<span style="color:#1b7e34">100% 必成</span>' : `<span style="color:#b82535">${Math.round(next.rate * 100)}%（失敗歸零）</span>`;
-    statsEl.innerHTML = `
-      <div class="forge-weapon-line">${cls.weaponName} <span style="color:#c47a00">+${enh} → +${next.targetLv}</span></div>
-      <div>成功率：<strong>${riskTxt}</strong></div>
-      <div>解鎖特效：<strong>${next.label}</strong></div>
-      <div>花費：💰 <strong>${next.gold}</strong>（持有 ${snap.gold}） / 💎 <strong>${next.stones}</strong>（持有 ${snap.stones}）</div>
+    const rateTxt = next.rate >= 1.0 ? '100% 必成' : `${Math.round(next.rate * 100)}% 成功`;
+    ped.innerHTML = `
+      <div class="forge-weapon-name">⚔️ ${cls.weaponName}</div>
+      <div class="forge-big-level">+${enh} → +${next.targetLv}</div>
+      <div class="forge-aura-badge">${auraTxt}・${rateTxt}</div>
     `;
+    const goldShort = snap.gold < next.gold;
+    const stoneShort = snap.stones < next.stones;
+    costGrid.innerHTML = `
+      <div class="cost-pill ${goldShort ? 'short' : ''}"><span>💰 金幣</span><span>${next.gold} / ${snap.gold}</span></div>
+      <div class="cost-pill ${stoneShort ? 'short' : ''}"><span>💎 強化石</span><span>${next.stones} / ${snap.stones}</span></div>
+    `;
+
+    const canAfford = !goldShort && !stoneShort;
     btn.disabled = !canAfford || this.forging;
-    btn.textContent = canAfford ? `🔨 強化至 +${next.targetLv}` : '金幣或強化石不足';
+    btn.textContent = canAfford ? `🔨 強化至 +${next.targetLv}` : '材料或金幣不足';
   }
 
   _startForgeSequence() {
@@ -713,8 +1004,7 @@ export class GameUI {
     const snap = this.lastHud;
     const enh = snap.enhance || 0;
     const next = ENHANCE_TABLE[enh];
-    if (!next) return;
-    if (snap.gold < next.gold || snap.stones < next.stones) return;
+    if (!next || snap.gold < next.gold || snap.stones < next.stones) return;
 
     const scrollUsed = Boolean(this.useProtectScroll && enh >= 4 && snap.scrolls > 0);
     this.forging = true;
@@ -736,8 +1026,7 @@ export class GameUI {
 
     const timer = setInterval(() => {
       const elapsed = performance.now() - start;
-      const pct = Math.min(100, (elapsed / duration) * 100);
-      fill.style.width = `${pct}%`;
+      fill.style.width = `${Math.min(100, (elapsed / duration) * 100)}%`;
 
       const step = Math.floor(elapsed / 350);
       if (step > lastClangStep && step < 4) {
@@ -759,29 +1048,22 @@ export class GameUI {
           newEnhance = next.targetLv;
           this.audio?.playForgeSuccess(newEnhance);
           res.className = 'forge-result success';
-          res.textContent = newEnhance === 10
-            ? '🌟 神蹟降臨！！+10 熾天使之翼覺醒！！'
-            : `✨ 恭喜成功強化至 +${newEnhance}（${next.label}）！`;
+          res.textContent = newEnhance === 10 ? '🌟 神蹟！！+10 熾天使之翼覺醒！！' : `✨ 成功強化至 +${newEnhance}（${next.label}）！`;
         } else if (scrollUsed) {
           protectedFail = true;
           this.audio?.playForgeFail(true);
           res.className = 'forge-result protected';
-          res.textContent = `🛡 防爆守護卷發動！武器平安保留在 +${enh}！`;
+          res.textContent = `🛡 守護卷發動！武器平安保留在 +${enh}！`;
         } else {
           newEnhance = 0;
           this.audio?.playForgeFail(false);
           res.className = 'forge-result fail';
-          res.textContent = `💥 噹——！強化失敗，武器光輝消散歸零…`;
+          res.textContent = '💥 噹——！強化失敗歸零…';
         }
 
         this.cb.onForgeResult?.({
-          newEnhance,
-          oldEnhance: enh,
-          goldCost: next.gold,
-          stoneCost: next.stones,
-          scrollUsed,
-          success,
-          protectedFail,
+          newEnhance, oldEnhance: enh, goldCost: next.gold,
+          stoneCost: next.stones, scrollUsed, success, protectedFail,
         });
         this._refreshForgePanel();
       }

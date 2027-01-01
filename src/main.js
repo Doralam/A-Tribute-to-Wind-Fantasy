@@ -1,7 +1,6 @@
 /**
  * src/main.js
- * 天使風色幻想 Web — 主程式入口
- * 串接：資源預載、localStorage 存檔、AudioEngine、GameEngine、NetworkManager、GameUI。
+ * 天使風色幻想 Web — 串接主線劇情（StoryManager）、自動尋路、音效 BGM、2.5D 引擎與雙引擎連線
  */
 
 import { loadAllAssets } from './assetManifest.js';
@@ -9,13 +8,17 @@ import { AudioEngine } from './audio.js';
 import { GameEngine, WORLD_W, WORLD_H } from './engine.js';
 import { GameUI } from './ui.js';
 import { NetworkManager } from './network.js';
+import { StoryManager } from './story.js';
 import { isFirebaseConfigured } from './firebaseConfig.js';
 
 const SAVE_KEY = 'wind_fantasy_save_v1';
 const PLAYER_ID_KEY = 'wind_fantasy_pid_v1';
 
+function isMobileScreen() {
+  return window.innerWidth <= 768 || ('ontouchstart' in window && window.innerWidth < 900);
+}
+
 function getOrCreatePlayerId() {
-  // 每個分頁使用 sessionStorage 確保「開兩個分頁測試雙人連線」擁有獨立 ID！
   let id = sessionStorage.getItem(PLAYER_ID_KEY);
   if (!id) {
     id = `p_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36).slice(-4)}`;
@@ -27,8 +30,7 @@ function getOrCreatePlayerId() {
 function loadSaveData() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
+    return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
@@ -38,7 +40,7 @@ function persistSaveData(data) {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(data));
   } catch {
-    // ignore quota errors
+    // ignore storage errors
   }
 }
 
@@ -89,93 +91,105 @@ async function boot() {
   const loadingFill = document.getElementById('loading-bar-fill');
   const loadingText = document.getElementById('loading-text');
 
-  // 1. 預載圖片資源
-  const { assets, failed } = await loadAllAssets((ratio, done, total) => {
+  const { assets } = await loadAllAssets((ratio, done, total) => {
     const pct = Math.round(ratio * 100);
     loadingFill.style.width = `${pct}%`;
     loadingText.textContent = `正在召喚天使城聖光資源… ${pct}% (${done}/${total})`;
   });
 
-  if (failed.length > 0) {
-    console.info('[Boot] 部分資源使用粉彩佔位圖：', failed);
-  }
-
-  // 2. 初始化核心模組
   const playerId = getOrCreatePlayerId();
   const audio = new AudioEngine();
+  const story = new StoryManager();
   let saveData = { ...defaultSave(), ...(loadSaveData() || {}) };
 
   let ui = null;
   let engine = null;
   let network = null;
 
+  const refreshQuestUi = () => {
+    ui?.updateQuestTracker(story.getTrackerInfo(engine?.player?.enhance ?? saveData.enhance, isMobileScreen()));
+    ui?.setBossBarVisible(story.shouldShowBossBar(engine?.player?.x ?? 0));
+  };
+
+  const handleNpcInteract = (npcId) => {
+    const res = story.handleNpcInteract(npcId, engine.player.enhance);
+    if (res.shake) engine.addScreenShake(0.45, 7);
+    if (res.rewards) {
+      engine.grantRewards(res.rewards);
+      if (res.rewards.titleUnlocked) engine.setPlayerTitle(res.rewards.titleUnlocked);
+    }
+    if (res.questChanged) refreshQuestUi();
+
+    const after = () => {
+      if (res.openForge) ui.openForge();
+    };
+    if (res.dialogue) {
+      ui.playDialogue(res.dialogue, after);
+    } else {
+      after();
+    }
+  };
+
   network = new NetworkManager(playerId, {
-    onStatusChange: (status) => {
-      ui?.setConnectionStatus(status);
-    },
-    onPlayersUpdate: (playersMap) => {
-      engine?.updateRemotePlayers(playersMap);
-    },
-    onPlayerLeave: (id) => {
-      engine?.removeRemotePlayer(id);
-    },
-    onBossUpdate: (bossState) => {
-      engine?.syncBossFromNetwork(bossState);
-    },
-    onChat: (sender, text) => {
-      ui?.addChat('general', text, sender);
-    },
-    onBroadcast: (text) => {
-      ui?.enqueueBroadcast(text);
-    },
+    onStatusChange: (status) => ui?.setConnectionStatus(status),
+    onPlayersUpdate: (playersMap) => engine?.updateRemotePlayers(playersMap),
+    onPlayerLeave: (id) => engine?.removeRemotePlayer(id),
+    onBossUpdate: (bossState) => engine?.syncBossFromNetwork(bossState),
+    onChat: (sender, text) => ui?.addChat('general', text, sender),
+    onBroadcast: (text) => ui?.enqueueBroadcast(text),
   });
 
   engine = new GameEngine(canvas, assets, audio, {
+    getNpcMarker: (npcId) => story.getNpcMarker(npcId, engine?.player?.enhance ?? 0),
+    onNpcInteract: handleNpcInteract,
+    onMobKilled: (mobType) => {
+      const res = story.onMobKilled(mobType);
+      if (res.systemMsg) ui?.addChat('system', res.systemMsg, '【主線】');
+      if (res.questChanged) refreshQuestUi();
+    },
+    onBossQuestDefeated: () => {
+      const res = story.onBossDefeated();
+      if (res.rewards) engine.grantRewards(res.rewards);
+      if (res.broadcast) {
+        ui.enqueueBroadcast(res.broadcast);
+        network.sendBroadcast(res.broadcast);
+      }
+      if (res.systemMsg) ui.addChat('system', res.systemMsg, '【主線】');
+      if (res.dialogue) ui.playDialogue(res.dialogue);
+      if (res.questChanged) refreshQuestUi();
+    },
     onHudUpdate: (snap) => {
       ui?.updateHud(snap);
       ui?.drawMinimap(engine.getMinimapData());
+      ui?.setBossBarVisible(story.shouldShowBossBar(snap.x));
     },
-    onStateSync: (state) => {
-      network?.sendState(state);
-    },
-    onDamageBoss: (dmg) => {
-      network?.damageBoss(dmg);
-    },
-    onBossRespawn: () => {
-      network?.resetBoss();
-    },
+    onStateSync: (state) => network?.sendState(state),
+    onDamageBoss: (dmg) => network?.damageBoss(dmg),
+    onBossRespawn: () => network?.resetBoss(),
     onSave: (snap) => {
       saveData = snap;
       persistSaveData(snap);
     },
-    onSystemLog: (msg) => {
-      ui?.addChat('system', msg, '【系統】');
-    },
+    onSystemLog: (msg) => ui?.addChat('system', msg, '【系統】'),
     onBroadcast: (msg) => {
       ui?.enqueueBroadcast(msg);
       network?.sendBroadcast(msg);
     },
-    onOpenForge: () => {
-      ui?.openForge();
-    },
-    onFocusChat: () => {
-      ui?.focusChat();
-    },
+    onFocusChat: () => ui?.focusChat(),
   });
 
   ui = new GameUI(uiRoot, assets, audio, {
+    onDialogueState: (active) => engine.setDialogueActive(active),
     onEnterGame: async ({ nickname, classId, roomCode }) => {
-      saveData = {
-        ...saveData,
-        name: nickname,
-        classId,
-      };
+      saveData = { ...saveData, name: nickname, classId };
       persistSaveData(saveData);
 
       ui.enterGameView(classId);
       engine.applySaveData(saveData, playerId);
+      engine.setPlayerTitle(story.getUnlockedTitle());
+      refreshQuestUi();
+      audio.setBgmZone('town');
 
-      // 更新網址房號方便分享
       try {
         const u = new URL(window.location.href);
         u.searchParams.set('room', roomCode);
@@ -185,15 +199,33 @@ async function boot() {
       }
 
       await network.connect(roomCode, engine.getNetworkState());
-      ui.addChat('system', `歡迎【${nickname}】降臨天使城！房號：${roomCode}（5倍經驗／極高掉率已啟動）`, '【系統】');
-      ui.addChat('system', '提示：點擊右側【彩虹草原】打怪撿寶、點廣場【鐵匠阿福】衝 +10 熾天使之翼、按 F8 一鍵內掛！', '【系統】');
-      if (network.getMode() === 'local') {
-        ui.addChat('system', '目前為本地多開測試模式：喺瀏覽器再開多個相同網址分頁，即可即時見到雙人同步走位、吹水同天使翼！', '【系統】');
+      const tip = isMobileScreen()
+        ? '點擊地面移動、點左上【主線任務】自動尋路、點【掛機】輕鬆刷怪！'
+        : '點擊地面移動、點左上【主線任務】自動尋路、按 F8 自動掛機！';
+      ui.addChat('system', `歡迎【${nickname}】降臨天使城！${tip}`, '【系統】');
+
+      // 首次入城 0.5 秒後自動彈出莉莉絲序章對話
+      if (story.shouldPlayPrologue()) {
+        setTimeout(() => {
+          ui.playDialogue(story.getPrologueDialogue(), () => refreshQuestUi());
+        }, 500);
       }
+    },
+    onSwitchRoom: async (roomCode) => {
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('room', roomCode);
+        window.history.replaceState({}, '', u.toString());
+      } catch {
+        // ignore
+      }
+      await network.connect(roomCode, engine.getNetworkState());
+      ui.addChat('system', `已切換至房號：${roomCode}`, '【連線】');
     },
     onCopyInvite: (roomCode) => copyInviteLink(roomCode, ui),
     onResetSave: () => {
       localStorage.removeItem(SAVE_KEY);
+      story.reset();
       saveData = defaultSave();
       ui.prefillLogin({
         nickname: '',
@@ -201,7 +233,42 @@ async function boot() {
         roomCode: getRoomFromUrl(),
         isFirebase: isFirebaseConfigured(),
       });
-      ui.addChat('system', '已重置本機存檔，請重新輸入暱稱與職業。');
+    },
+    onQuestTrackerClick: () => {
+      const info = story.getTrackerInfo(engine.player.enhance, isMobileScreen());
+      if (!info?.targetPos) return;
+      if (info.targetType === 'forge') {
+        engine.startAutoPath(info.targetPos.x, info.targetPos.y, {
+          viaArchway: true,
+          onArrive: () => ui.openForge(),
+        });
+      } else if (info.targetType === 'npc' && info.targetNpc) {
+        engine.startAutoPath(info.targetPos.x, info.targetPos.y, {
+          viaArchway: info.viaArchway,
+          onArrive: () => handleNpcInteract(info.targetNpc),
+        });
+      } else if (info.targetType === 'prairie') {
+        engine.startAutoPath(info.targetPos.x, info.targetPos.y, {
+          viaArchway: true,
+          onArrive: () => {
+            const msg = isMobileScreen()
+              ? '已到達彩虹草原！點右下【掛機】就可以自動刷怪撿寶啦～'
+              : '已到達彩虹草原！可按 F8 或點【掛機】自動刷怪！';
+            ui.addChat('system', msg, '【提示】');
+          },
+        });
+      } else if (info.targetType === 'boss') {
+        engine.startAutoPath(info.targetPos.x, info.targetPos.y, {
+          viaArchway: true,
+          onArrive: () => ui.addChat('system', '👑 已抵達熾天使祭壇！與朋友聯手討伐「黃金熾天使波利王」！', '【提示】'),
+        });
+      }
+    },
+    onQuickTravel: (wx, wy, viaArchway, npcId) => {
+      engine.startAutoPath(wx, wy, {
+        viaArchway,
+        onArrive: npcId ? () => handleNpcInteract(npcId) : null,
+      });
     },
     onSendChat: (text) => {
       const sender = engine.player.name;
@@ -215,12 +282,12 @@ async function boot() {
     onToggleSit: () => engine.toggleSit(),
     onToggleAutoBot: () => engine.toggleAutoBot(),
     onEmote: (icon) => engine.showEmote(icon),
-    onMinimapClick: (rx, ry) => {
-      engine.moveToWorldPoint(rx * WORLD_W, ry * WORLD_H, true);
-    },
+    onMinimapClick: (rx, ry) => engine.startAutoPath(rx * WORLD_W, ry * WORLD_H, { viaArchway: false }),
     onForgeResult: ({ newEnhance, oldEnhance, goldCost, stoneCost, scrollUsed, success, protectedFail }) => {
       engine.applyForgeOutcome({ newEnhance, goldCost, stoneCost, scrollUsed, success, protectedFail });
       const pname = engine.player.name;
+
+      // 全服廣播
       if (success && newEnhance >= 7) {
         const msg = newEnhance === 10
           ? `神蹟！！恭喜 ${pname} 衝上【+10 熾天使之翼】！！全天使城為你拍翼歡呼！`
@@ -228,14 +295,24 @@ async function boot() {
         ui.enqueueBroadcast(msg);
         network.sendBroadcast(msg);
       } else if (!success && !protectedFail && oldEnhance >= 5) {
-        const msg = `拍拍 ${pname}！挑戰 +${oldEnhance + 1} 時武器「噹」一聲爆裝歸零了…`;
+        const msg = `拍拍 ${pname}！挑戰 +${oldEnhance + 1} 時武器爆裝歸零了…`;
         ui.enqueueBroadcast(msg);
         network.sendBroadcast(msg);
+      }
+
+      // 主線強化里程碑推進（Ch.1 +3 / Ch.3 +5）
+      if (success) {
+        const qRes = story.onEnhanceChanged(newEnhance);
+        if (qRes.completed) {
+          if (qRes.rewards) engine.grantRewards(qRes.rewards);
+          ui.closeForge();
+          if (qRes.dialogue) ui.playDialogue(qRes.dialogue);
+        }
+        refreshQuestUi();
       }
     },
   });
 
-  // 3. 預填登入資訊並啟動背景渲染
   ui.prefillLogin({
     nickname: saveData.name || '',
     classId: saveData.classId || 'maid',
@@ -244,7 +321,6 @@ async function boot() {
   });
   engine.start();
 
-  // 淡出載入遮罩
   loadingOverlay.style.opacity = '0';
   setTimeout(() => loadingOverlay.remove(), 420);
 }
