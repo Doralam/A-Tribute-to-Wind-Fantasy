@@ -66,6 +66,12 @@ export class GameUI {
         this.mobThumbs[m.spriteKey] = this._makeThumb(assets[m.spriteKey], 96, 96, false);
       }
     }
+    // 封面專用快取（零額外 HTTP 請求）
+    this.coverBgUrl = this._makeThumb(assets.map_angel_city, 1024, 576, true);
+    this.classFullSprites = {};
+    for (const id of CLASS_ORDER) {
+      this.classFullSprites[id] = this._makeThumb(assets[CLASSES[id].spriteKey], 220, 256, false);
+    }
 
     this.activeModal = null;
     this.chatOpen = false;
@@ -247,61 +253,137 @@ export class GameUI {
     this.root.querySelector('#act-forge').addEventListener('click', () => this.openModal('forge'));
   }
 
-  // ----- 登入視窗 -----
+  // ----- 登入封面（經典日系奇幻天空聖都風格） -----
   showLoginModal(defaultSave, defaultRoom, wasReset = false) {
     this.root.classList.remove('hidden');
     let selectedClass = CLASSES[defaultSave.classId] ? defaultSave.classId : 'maid';
     const layer = this.root.querySelector('#login-layer');
     const cls = CLASSES[selectedClass];
 
+    const renderLoreHtml = (c) => `
+      <div class="hero-lore-title">${esc(c.name)}<span>・${esc(c.title)}</span></div>
+      <div class="hero-lore-desc">${esc(c.bio)}</div>
+      <div class="hero-skill-pills">
+        ${(c.skills || []).map((sk) => `<span class="hero-skill-pill">${esc(sk.name)}</span>`).join('')}
+      </div>
+    `;
+
+    // 輕量星塵光點與櫻花花瓣（純 CSS 動畫，零額外圖片）
+    const particlesHtml = [
+      { cls: 'mote', x: 8, d: 0, dur: 11, s: 5 },
+      { cls: 'mote', x: 18, d: 2.4, dur: 13, s: 4 },
+      { cls: 'mote', x: 32, d: 1.1, dur: 9.5, s: 6 },
+      { cls: 'mote', x: 48, d: 3.7, dur: 12, s: 4 },
+      { cls: 'mote', x: 64, d: 0.6, dur: 10.5, s: 6 },
+      { cls: 'mote', x: 78, d: 4.1, dur: 13.5, s: 5 },
+      { cls: 'mote', x: 90, d: 1.9, dur: 11.2, s: 4 },
+      { cls: 'petal', x: 12, d: 0.4, dur: 14, s: 10 },
+      { cls: 'petal', x: 26, d: 3.2, dur: 16, s: 9 },
+      { cls: 'petal', x: 42, d: 1.8, dur: 15, s: 11 },
+      { cls: 'petal', x: 58, d: 5.0, dur: 17, s: 9 },
+      { cls: 'petal', x: 73, d: 2.6, dur: 13.5, s: 10 },
+      { cls: 'petal', x: 86, d: 4.4, dur: 15.5, s: 8 },
+      { cls: 'petal', x: 94, d: 0.9, dur: 16.5, s: 10 },
+    ].map((p) => `<span class="cover-${p.cls}" style="--x:${p.x}%;--delay:-${p.d}s;--dur:${p.dur}s;--sz:${p.s}px;"></span>`).join('');
+
     layer.innerHTML = `
       <div class="login-backdrop">
-        <div class="crystal-panel login-card">
+        ${this.coverBgUrl ? `<img class="cover-bg-img" src="${this.coverBgUrl}" alt="" aria-hidden="true" draggable="false" />` : ''}
+        <div class="cover-sunrays" aria-hidden="true"></div>
+        <div class="cover-atmosphere" aria-hidden="true">${particlesHtml}</div>
+
+        <div class="crystal-panel login-card fantasy-cover-card">
           <div class="corner-gem tl"></div><div class="corner-gem tr"></div>
           <div class="corner-gem bl"></div><div class="corner-gem br"></div>
-          <div class="login-title">✦ 天使風色幻想 Web ✦</div>
-          <div class="login-sub">V2.0 ・ 6 大獨立地圖 ・ Lv.60 熾天使覺醒</div>
-          ${wasReset ? `<div style="margin-bottom:10px;padding:8px 12px;border-radius:10px;background:rgba(56,189,248,0.2);border:1px solid #7ae8ff;font-size:14px;color:#dff7ff;text-align:center;">已升級至 V2.0，舊版存檔已自動重置為全新 Lv.1！</div>` : ''}
 
-          <label for="login-name" style="display:block;font-size:14px;font-weight:800;color:#ffe599;margin-bottom:4px;">角色暱稱</label>
-          <input id="login-name" class="text-input" maxlength="14" placeholder="輸入角色暱稱（例：星之羽）" value="${esc(defaultSave.name || '')}" />
-
-          <div style="margin-top:10px;font-size:14px;font-weight:800;color:#ffe599;">揀選職業（左右滑動或點箭嘴）</div>
-          <div class="class-picker-row">
-            <button id="class-prev" class="strip-nav-btn" type="button" aria-label="向左捲動職業">‹</button>
-            <div class="class-strip" id="class-strip">
-              ${CLASS_ORDER.map((id) => {
-                const c = CLASSES[id];
-                return `
-                  <button type="button" class="class-card ${id === selectedClass ? 'selected' : ''}" data-cls="${id}">
-                    <img src="${this.portraits[id]}" alt="${esc(c.name)}" draggable="false" />
-                    <div class="class-card-name">${esc(c.name)}</div>
-                  </button>`;
-              }).join('')}
+          <header class="cover-emblem">
+            <div class="cover-crest-wrap" aria-hidden="true">
+              <svg class="cover-wing-svg" viewBox="0 0 320 56" fill="none">
+                <defs>
+                  <linearGradient id="cWingL" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#fffdf0"/>
+                    <stop offset="52%" stop-color="#ffe180"/>
+                    <stop offset="100%" stop-color="#be7f1c"/>
+                  </linearGradient>
+                  <linearGradient id="cWingR" x1="1" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#fffdf0"/>
+                    <stop offset="52%" stop-color="#ffe180"/>
+                    <stop offset="100%" stop-color="#be7f1c"/>
+                  </linearGradient>
+                </defs>
+                <path d="M148 31 C124 8, 72 2, 16 14 C44 19, 68 23, 94 28 C64 28, 42 32, 28 40 C62 39, 96 36, 134 38 Z" fill="url(#cWingL)" stroke="#fff8d6" stroke-width="1.2"/>
+                <path d="M145 36 C121 20, 82 18, 48 27 C72 30, 96 33, 126 39 Z" fill="#fff7d1" fill-opacity="0.7"/>
+                <path d="M172 31 C196 8, 248 2, 304 14 C276 19, 252 23, 226 28 C256 28, 278 32, 292 40 C258 39, 224 36, 186 38 Z" fill="url(#cWingR)" stroke="#fff8d6" stroke-width="1.2"/>
+                <path d="M175 36 C199 20, 238 18, 272 27 C248 30, 224 33, 194 39 Z" fill="#fff7d1" fill-opacity="0.7"/>
+                <circle cx="160" cy="28" r="19" stroke="#ffe799" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="3 3"/>
+                <polygon points="160,6 173,28 160,50 147,28" fill="#e5faff" stroke="#ffe385" stroke-width="1.8"/>
+                <polygon points="160,13 167,28 160,43 153,28" fill="#ffffff"/>
+              </svg>
             </div>
-            <button id="class-next" class="strip-nav-btn" type="button" aria-label="向右捲動職業">›</button>
+            <h1 class="cover-title-text">天使風色幻想</h1>
+            <div class="cover-ribbon-sub"><span>✦ 天使城的誓言 ・ 6 大地圖・Lv.60 熾天使覺醒 ✦</span></div>
+          </header>
+
+          <div class="cover-grid">
+            <section class="hero-showcase" aria-label="職業預覽舞台">
+              <div class="hero-stage">
+                <svg class="magic-circle-svg" viewBox="0 0 220 220" fill="none" aria-hidden="true">
+                  <circle cx="110" cy="110" r="98" stroke="#ffe38a" stroke-opacity="0.58" stroke-width="1.6"/>
+                  <circle cx="110" cy="110" r="88" stroke="#96e8ff" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="6 6"/>
+                  <polygon points="110,18 190,156 30,156" stroke="#ffe694" stroke-opacity="0.5" stroke-width="1.4"/>
+                  <polygon points="110,202 30,64 190,64" stroke="#ffe694" stroke-opacity="0.5" stroke-width="1.4"/>
+                  <circle cx="110" cy="110" r="52" stroke="#fff3c4" stroke-opacity="0.48" stroke-width="1.2"/>
+                </svg>
+                <div class="hero-aura-glow" aria-hidden="true"></div>
+                <img id="cover-hero-sprite" class="cover-hero-sprite" src="${this.classFullSprites[selectedClass] || this.portraits[selectedClass]}" alt="${esc(cls.name)}" draggable="false" />
+              </div>
+              <div id="login-class-bio" class="hero-lore-box">
+                ${renderLoreHtml(cls)}
+              </div>
+            </section>
+
+            <section class="cover-form-col">
+              ${wasReset ? `<div class="cover-reset-note">已升級至 V2.0，舊版存檔已自動重置為全新 Lv.1！</div>` : ''}
+
+              <label for="login-name" class="cover-label">角色暱稱</label>
+              <input id="login-name" class="text-input cover-input" maxlength="14" placeholder="輸入角色暱稱（例：星之羽）" value="${esc(defaultSave.name || '')}" />
+
+              <div class="cover-label" style="margin-top:8px;">揀選職業（左右滑動或點箭嘴）</div>
+              <div class="class-picker-row">
+                <button id="class-prev" class="strip-nav-btn" type="button" aria-label="向左捲動職業">‹</button>
+                <div class="class-strip" id="class-strip">
+                  ${CLASS_ORDER.map((id) => {
+                    const c = CLASSES[id];
+                    return `
+                      <button type="button" class="class-card ${id === selectedClass ? 'selected' : ''}" data-cls="${id}">
+                        <img src="${this.portraits[id]}" alt="${esc(c.name)}" draggable="false" />
+                        <div class="class-card-name">${esc(c.name)}</div>
+                      </button>`;
+                  }).join('')}
+                </div>
+                <button id="class-next" class="strip-nav-btn" type="button" aria-label="向右捲動職業">›</button>
+              </div>
+
+              <details class="cover-room-details">
+                <summary class="cover-room-summary">與朋友開房連線設定</summary>
+                <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+                  <input id="login-room" class="text-input" style="min-height:42px;" maxlength="12" value="${esc(defaultRoom || 'ANGEL-01')}" />
+                  <button id="login-rand-room" class="btn-secondary" type="button" style="white-space:nowrap;">隨機房</button>
+                </div>
+              </details>
+
+              <button id="login-enter-btn" class="btn-primary cover-cta-btn" type="button">
+                <span>踏入天使城 ✦ 開始冒險</span>
+              </button>
+            </section>
           </div>
-
-          <div id="login-class-bio" class="class-bio-box">
-            <strong style="color:#ffe599;">${esc(cls.name)}・${esc(cls.title)}</strong><br/>
-            ${esc(cls.bio)}
-          </div>
-
-          <details style="margin-bottom:12px;border:1px solid rgba(230,196,116,0.45);border-radius:10px;padding:8px 10px;background:rgba(12,24,52,0.7);">
-            <summary style="cursor:pointer;font-size:14px;font-weight:800;color:#9be8ff;min-height:28px;">與朋友開房連線設定</summary>
-            <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
-              <input id="login-room" class="text-input" style="min-height:42px;" maxlength="12" value="${esc(defaultRoom || 'ANGEL-01')}" />
-              <button id="login-rand-room" class="btn-secondary" type="button" style="white-space:nowrap;">隨機房</button>
-            </div>
-          </details>
-
-          <button id="login-enter-btn" class="btn-primary" style="width:100%;min-height:50px;font-size:17px;" type="button">踏入天使城 ✦ 開始冒險</button>
         </div>
       </div>
     `;
 
     const strip = layer.querySelector('#class-strip');
     const bioBox = layer.querySelector('#login-class-bio');
+    const heroSprite = layer.querySelector('#cover-hero-sprite');
     const cards = Array.from(layer.querySelectorAll('.class-card'));
     const prevBtn = layer.querySelector('#class-prev');
     const nextBtn = layer.querySelector('#class-next');
@@ -337,6 +419,18 @@ export class GameUI {
     let dragged = false;
     let startX = 0;
     let startScrollLeft = 0;
+    const onPointerMove = (e) => {
+      if (!dragging || e.pointerType !== 'mouse') return;
+      const dx = e.clientX - startX;
+      if (Math.abs(dx) > 6) {
+        dragged = true;
+        strip.scrollLeft = startScrollLeft - dx;
+      }
+    };
+    const endDrag = (e) => {
+      if (e.pointerType !== 'mouse') return;
+      dragging = false;
+    };
     strip.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'mouse' || e.button !== 0) return;
       dragging = true;
@@ -344,20 +438,27 @@ export class GameUI {
       startX = e.clientX;
       startScrollLeft = strip.scrollLeft;
     });
-    window.addEventListener('pointermove', (e) => {
-      if (!dragging || e.pointerType !== 'mouse') return;
-      const dx = e.clientX - startX;
-      if (Math.abs(dx) > 6) {
-        dragged = true;
-        strip.scrollLeft = startScrollLeft - dx;
-      }
-    });
-    const endDrag = (e) => {
-      if (e.pointerType !== 'mouse') return;
-      dragging = false;
-    };
+    window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', endDrag);
+
+    const scrollCardIntoStrip = (cardEl, instant = false) => {
+      if (!strip || !cardEl) return;
+      const targetLeft = cardEl.offsetLeft - (strip.clientWidth - cardEl.offsetWidth) / 2;
+      const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      strip.scrollTo({
+        left: Math.max(0, Math.min(maxScroll, targetLeft)),
+        behavior: instant ? 'auto' : 'smooth',
+      });
+    };
+
+    requestAnimationFrame(() => {
+      const initialCard = cards.find((el) => el.dataset.cls === selectedClass);
+      if (initialCard && selectedClass !== CLASS_ORDER[0]) {
+        scrollCardIntoStrip(initialCard, true);
+      }
+      updateNavArrows();
+    });
 
     cards.forEach((card) => {
       card.addEventListener('click', (e) => {
@@ -370,10 +471,17 @@ export class GameUI {
         selectedClass = card.dataset.cls;
         const c = CLASSES[selectedClass];
         cards.forEach((el) => el.classList.toggle('selected', el.dataset.cls === selectedClass));
-        if (bioBox && c) {
-          bioBox.innerHTML = `<strong style="color:#ffe599;">${esc(c.name)}・${esc(c.title)}</strong><br/>${esc(c.bio)}`;
+        if (heroSprite && c) {
+          heroSprite.src = this.classFullSprites[selectedClass] || this.portraits[selectedClass];
+          heroSprite.alt = c.name;
+          heroSprite.classList.remove('hero-switch-pop');
+          void heroSprite.offsetWidth;
+          heroSprite.classList.add('hero-switch-pop');
         }
-        card.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        if (bioBox && c) {
+          bioBox.innerHTML = renderLoreHtml(c);
+        }
+        scrollCardIntoStrip(card);
       });
     });
 
@@ -389,6 +497,9 @@ export class GameUI {
       this.audio?.playClick?.();
       const name = (layer.querySelector('#login-name').value || '').trim() || '天使旅人';
       const roomCode = (layer.querySelector('#login-room')?.value || defaultRoom || 'ANGEL-01').trim().toUpperCase();
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
       layer.innerHTML = '';
       this.root.querySelector('#top-stack').classList.remove('hidden');
       this.root.querySelector('#bottom-dock').classList.remove('hidden');
