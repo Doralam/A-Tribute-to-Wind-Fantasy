@@ -26,6 +26,16 @@ TARGET_HEIGHTS = {
     "mob_slime": 160,
     "mob_rabbit": 160,
     "mob_angel_king": 320,
+    # V2.0 專屬生態怪物（普通 160px / 精英 200px）
+    "mob_mushroom": 160,
+    "mob_wolf": 200,
+    "mob_starfish": 160,
+    "mob_crab": 200,
+    "mob_golem": 160,
+    "mob_wyvern": 200,
+    "mob_wisp": 160,
+    "mob_gargoyle": 200,
+    "mob_guardian": 160,
 }
 
 # Per-sprite fine-tuned thresholds and optional hole seeds (raw coordinates)
@@ -43,6 +53,10 @@ SPRITE_OVERRIDES = {
     "mob_angel_king": {
         "hole_min_size": 80,
         "hole_outline_ratio": 0.55,
+    },
+    "mob_mushroom": {
+        "hole_min_size": 120,
+        "hole_outline_ratio": 0.60,
     },
 }
 
@@ -427,12 +441,17 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, default=Path("public/assets"))
     parser.add_argument("--qa", type=Path, default=None)
+    parser.add_argument("--only", type=str, default=None, help="Comma-separated sprite names to process")
     args = parser.parse_args()
+
+    only_set = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
 
     args.output.mkdir(parents=True, exist_ok=True)
     processed: list[tuple[str, Image.Image]] = []
 
     for name, target_h in TARGET_HEIGHTS.items():
+        if only_set is not None and name not in only_set:
+            continue
         src = find_source_file(args.input, name)
         if src is None:
             print(f"[WARN] Missing source for {name} in {args.input}")
