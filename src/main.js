@@ -48,12 +48,12 @@ import {
   calcFullQuestExp,
 } from './sideQuests.js';
 import {
-  getCosmeticItem,
-  getSeraphimSetIds,
-  getClassCosmeticPaths,
-  migrateLegacySkins,
+  getOutfitItem,
+  getSeraphimOutfitId,
+  getClassOutfitPaths,
+  migrateSkinsToV32,
 } from './skins.js';
-import { preloadCosmeticPaths } from './assetManifest.js';
+import { preloadOutfitPaths } from './assetManifest.js';
 import {
   getVillageNpcById,
   getEquipShopStock,
@@ -102,7 +102,7 @@ async function bootstrap() {
   };
   save.story.rabbitKills = save.story.rabbitKills || 0;
   save.pet = save.pet || { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 };
-  save.skins = migrateLegacySkins(save.classId || 'maid', save.skins, Boolean(save.awakened));
+  save.skins = migrateSkinsToV32(save.classId || 'maid', save.skins, Boolean(save.awakened));
   save.metNpcs = save.metNpcs && typeof save.metNpcs === 'object' ? save.metNpcs : {};
   save.petTreats = typeof save.petTreats === 'number' ? save.petTreats : 2;
   ensureBoardReset(save);
@@ -113,6 +113,9 @@ async function bootstrap() {
   let network = null;
   let ui = null;
   let cutscene = null;
+  let forgeActive = false;
+  const claimingSideQuests = new Set();
+  const pendingStoryTriggers = new Set();
 
   const hasDone = (sceneId) => (save.story?.completedScenes || []).includes(sceneId);
   const markDone = (sceneId) => {
@@ -155,17 +158,20 @@ async function bootstrap() {
   };
 
   const triggerAdvancement20 = () => {
-    if (save.lv < 20 || !save.story.killedWolf || hasDone('ch2_adv20')) return;
-    markDone('ch2_adv20');
-    persistSave(save);
+    if (save.lv < 20 || !save.story.killedWolf || hasDone('ch2_adv20') || pendingStoryTriggers.has('ch2_adv20')) return;
+    pendingStoryTriggers.add('ch2_adv20');
     cutscene?.enqueue(STORY_SCENES.ch2_adv20, {
       delayMs: 400,
       onComplete: () => {
+        pendingStoryTriggers.delete('ch2_adv20');
+        if (hasDone('ch2_adv20')) return;
+        markDone('ch2_adv20');
         save.stones = (save.stones || 0) + 3;
         save.scrolls = (save.scrolls || 0) + 1;
         save.gold = (save.gold || 0) + 3000;
         persistSave(save);
         engine?.syncFromSave(false);
+        ui.showActionToast('一轉誓約完成！獲贈強化石 ×3、防爆卷 ×1、3,000 金', 'safe');
         ui.addChatMessage('system', '一轉誓約', '完成一轉〈天使城誓約者〉！獲贈強化石 ×3、防爆卷 ×1、金幣 3,000，已解鎖第 3 招全屏奧義！');
       },
     });
@@ -201,9 +207,8 @@ async function bootstrap() {
     if (save.awakened) return;
     save.awakened = true;
     save.pet.hasCrown = true;
-    for (const sid of getSeraphimSetIds(save.classId)) {
-      if (!save.skins.owned.includes(sid)) save.skins.owned.push(sid);
-    }
+    const seraphId = getSeraphimOutfitId(save.classId);
+    if (!save.skins.owned.includes(seraphId)) save.skins.owned.push(seraphId);
     save.stones = (save.stones || 0) + 10;
     save.scrolls = (save.scrolls || 0) + 3;
     save.gold = (save.gold || 0) + 20000;
@@ -229,41 +234,47 @@ async function bootstrap() {
 
   const claimSideQuest = (qId) => {
     const q = SIDE_QUEST_MAP[qId];
-    if (!q) return;
+    if (!q || claimingSideQuests.has(q.id)) return;
     const st = getSideQuestState(save, q);
     if (st.status !== 'ready') return;
-    save.sideQuests.completed[q.id] = true;
-    persistSave(save);
+    claimingSideQuests.add(q.id);
 
     const grantRewards = () => {
-      const fullExp = calcFullQuestExp(save.lv, q.expPct);
-      engine?.grantQuestExp(fullExp, '支線獎勵');
-      const r = q.rewards || {};
-      const parts = [`EXP +${fullExp.toLocaleString()}`];
-      if (r.gold) { save.gold = (save.gold || 0) + r.gold; parts.push(`金幣 +${r.gold}`); }
-      if (r.redPotions) { save.redPotions = (save.redPotions || 0) + r.redPotions; parts.push(`紅水 ×${r.redPotions}`); }
-      if (r.bluePotions) { save.bluePotions = (save.bluePotions || 0) + r.bluePotions; parts.push(`藍水 ×${r.bluePotions}`); }
-      if (r.petTreats) { save.petTreats = (save.petTreats || 0) + r.petTreats; parts.push(`小翼糖果 ×${r.petTreats}`); }
-      if (r.stones) { save.stones = (save.stones || 0) + r.stones; parts.push(`強化石 ×${r.stones}`); }
-      if (r.scrolls) { save.scrolls = (save.scrolls || 0) + r.scrolls; parts.push(`防爆守護卷 ×${r.scrolls}`); }
-      if (r.gearBox) {
-        const eq = generateEquipment({ lv: save.lv, rarity: r.gearBox.rarity, slot: r.gearBox.slot });
-        addItemToBag(save, eq);
-        parts.push(`[${getRarityLabel(eq.rarity)}] ${eq.name}`);
+      try {
+        if (save.sideQuests.completed[q.id]) return;
+        save.sideQuests.completed[q.id] = true;
+        const fullExp = calcFullQuestExp(save.lv, q.expPct);
+        engine?.grantQuestExp(fullExp, '支線獎勵');
+        const r = q.rewards || {};
+        const parts = [`EXP +${fullExp.toLocaleString()}`];
+        if (r.gold) { save.gold = (save.gold || 0) + r.gold; parts.push(`金幣 +${r.gold}`); }
+        if (r.redPotions) { save.redPotions = (save.redPotions || 0) + r.redPotions; parts.push(`紅水 ×${r.redPotions}`); }
+        if (r.bluePotions) { save.bluePotions = (save.bluePotions || 0) + r.bluePotions; parts.push(`藍水 ×${r.bluePotions}`); }
+        if (r.petTreats) { save.petTreats = (save.petTreats || 0) + r.petTreats; parts.push(`小翼糖果 ×${r.petTreats}`); }
+        if (r.stones) { save.stones = (save.stones || 0) + r.stones; parts.push(`強化石 ×${r.stones}`); }
+        if (r.scrolls) { save.scrolls = (save.scrolls || 0) + r.scrolls; parts.push(`防爆守護卷 ×${r.scrolls}`); }
+        if (r.gearBox) {
+          const eq = generateEquipment({ lv: save.lv, rarity: r.gearBox.rarity, slot: r.gearBox.slot });
+          addItemToBag(save, eq);
+          parts.push(`[${getRarityLabel(eq.rarity)}] ${eq.name}`);
+        }
+        if (r.petExp) {
+          feedPetExp(save, r.petExp);
+          parts.push(`小翼經驗 +${r.petExp}`);
+        }
+        if (r.blessingBuffMin) {
+          save.blessingBuffUntil = Date.now() + r.blessingBuffMin * 60000;
+          parts.push(`${r.blessingBuffMin} 分鐘攻+15%`);
+        }
+        persistSave(save);
+        engine?.syncFromSave(false);
+        ui.showActionToast(`支線完成！〈${q.title}〉已發放獎勵`, 'safe');
+        ui.addChatMessage('system', '支線完成', `〈${q.title}〉已領獎：${parts.join('・')}（100% 全額經驗）`);
+        ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
+        ui.refreshModalIfOpen('side_quests');
+      } finally {
+        claimingSideQuests.delete(q.id);
       }
-      if (r.petExp) {
-        feedPetExp(save, r.petExp);
-        parts.push(`小翼經驗 +${r.petExp}`);
-      }
-      if (r.blessingBuffMin) {
-        save.blessingBuffUntil = Date.now() + r.blessingBuffMin * 60000;
-        parts.push(`${r.blessingBuffMin} 分鐘攻+15%`);
-      }
-      persistSave(save);
-      engine?.syncFromSave(false);
-      ui.addChatMessage('system', '支線完成', `〈${q.title}〉已領獎：${parts.join('・')}（100% 全額經驗）`);
-      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
-      ui.refreshModalIfOpen('side_quests');
     };
 
     if (q.turninScene) {
@@ -317,7 +328,7 @@ async function bootstrap() {
   };
 
   const triggerForge = (useProtect) => {
-    if (!save || ui.forgeBusy) return;
+    if (!save || forgeActive) return;
     const enh = save.enhance || 0;
     if (enh >= 10) return;
     const cfg = ENHANCE_TABLE[enh];
@@ -339,6 +350,7 @@ async function bootstrap() {
     bumpBounty('enhance_try', 1);
     persistSave(save);
 
+    forgeActive = true;
     ui.forgeBusy = true;
     ui.forgeProgress = 0;
     ui.forgeResultMsg = '';
@@ -352,6 +364,7 @@ async function bootstrap() {
       ui.refreshModalIfOpen('forge');
       if (step >= 6) {
         clearInterval(iv);
+        forgeActive = false;
         ui.forgeBusy = false;
         const ok = Math.random() <= cfg.rate;
         if (ok) {
@@ -402,8 +415,8 @@ async function bootstrap() {
       if (changedClass && save.lv === 1) {
         save.equipped = starterEquipment(classId);
       }
-      save.skins = migrateLegacySkins(classId, changedClass && save.lv === 1 ? null : save.skins, Boolean(save.awakened));
-      preloadCosmeticPaths(getClassCosmeticPaths(classId), () => ui?.refreshCosmeticViews?.());
+      save.skins = migrateSkinsToV32(classId, changedClass && save.lv === 1 ? null : save.skins, Boolean(save.awakened));
+      preloadOutfitPaths(getClassOutfitPaths(classId), () => ui?.refreshOutfitViews?.());
 
       const offlineRw = calcOfflineReward(save);
       persistSave(save);
@@ -426,7 +439,7 @@ async function bootstrap() {
       });
       await network.connect(roomCode, engine.getNetworkState());
 
-      ui.addChatMessage('system', '系統', '歡迎來到 V3.0！6 大村落商店與換裝皮膚開放，18 個支線全額經驗，拖曳畫面即可自由移動。');
+      ui.addChatMessage('system', '系統', '歡迎來到天使城！6 大村落商店與專屬水彩時裝已開放，拖曳畫面即可自由移動。');
       if (offlineRw) {
         ui.openModal('offline', offlineRw);
       }
@@ -440,6 +453,7 @@ async function bootstrap() {
       }
     },
     onDialogueActive: (flag) => engine?.setDialogueActive(flag),
+    onModalToggle: (open) => { if (open) engine?.clearInputs(); },
     onUseSkill: (i) => engine?.useSkill(i),
     onUseRedPotion: () => engine?.useRedPotion(false),
     onUseBluePotion: () => engine?.useBluePotion(false),
@@ -455,7 +469,9 @@ async function bootstrap() {
       audio.playPickup();
       persistSave(save);
       engine?.syncFromSave(false);
+      ui.showActionToast(`已售出 ${it.name} (+${gold} 金)`, 'info');
       ui.addChatMessage('system', '出售', `已售出 ${it.name}，獲得 +${gold} 金幣！`);
+      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
       ui.refreshModalIfOpen('bag');
       ui.refreshModalIfOpen('equip_shop');
     },
@@ -464,10 +480,12 @@ async function bootstrap() {
       const entry = stock.find((x) => x.shopId === shopId);
       if (!entry) return;
       if ((save.gold || 0) < entry.price) {
+        ui.showActionToast(`金幣不足！需要 ${entry.price.toLocaleString()} 金`, 'warn');
         ui.addChatMessage('system', '商店', `金幣不足！需要 ${entry.price.toLocaleString()} 金幣。`);
         return;
       }
       if ((save.bag || []).length >= BAG_LIMIT) {
+        ui.showActionToast(`背囊已滿 (${BAG_LIMIT}/${BAG_LIMIT})`, 'warn');
         ui.addChatMessage('system', '商店', `背囊已滿（${BAG_LIMIT}/${BAG_LIMIT}），請先出售或分解裝備！`);
         return;
       }
@@ -482,22 +500,26 @@ async function bootstrap() {
       audio.playPickup();
       persistSave(save);
       engine?.syncFromSave(false);
+      ui.showActionToast(`購入 ${bought.name}，已放入背囊`, 'safe');
       ui.addChatMessage('system', '裝備商', `已購入 [${getRarityLabel(bought.rarity)}] ${bought.name}，已放入背囊！`);
+      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
       ui.refreshModalIfOpen('equip_shop');
     },
     onBuyShopConsumable: (mapId, stockId) => {
       const stock = getItemShopStock(mapId, save.classId);
       const entry = stock.find((x) => x.id === stockId);
       if (!entry) return;
-      if (entry.kind === 'cosmetic') {
+      if (entry.kind === 'outfit') {
         const owned = save.skins.owned;
-        const item = getCosmeticItem(save.classId, entry.slot, entry.cosmeticId);
-        if (owned.includes(entry.cosmeticId) || (item?.unlockOnAwakened && save.awakened)) {
-          ui.addChatMessage('system', '道具商', '你已經擁有呢件外觀啦，可以去【換裝】自由配搭！');
+        const item = getOutfitItem(save.classId, entry.outfitId);
+        if (owned.includes(entry.outfitId) || (item?.unlockOnAwakened && save.awakened)) {
+          ui.showActionToast('你已經擁有呢套時裝啦！', 'info');
+          ui.addChatMessage('system', '道具商', '你已經擁有呢套時裝啦，可以去【換裝】隨時切換！');
           return;
         }
       }
       if ((save.gold || 0) < entry.price) {
+        ui.showActionToast(`金幣不足！需要 ${entry.price.toLocaleString()} 金`, 'warn');
         ui.addChatMessage('system', '商店', `金幣不足！需要 ${entry.price.toLocaleString()} 金幣。`);
         return;
       }
@@ -507,41 +529,47 @@ async function bootstrap() {
       else if (entry.kind === 'stone') save.stones = (save.stones || 0) + entry.qty;
       else if (entry.kind === 'scroll') save.scrolls = (save.scrolls || 0) + entry.qty;
       else if (entry.kind === 'petTreat') save.petTreats = (save.petTreats || 0) + entry.qty;
-      else if (entry.kind === 'cosmetic') {
-        if (!save.skins.owned.includes(entry.cosmeticId)) save.skins.owned.push(entry.cosmeticId);
-        save.skins.equipped[entry.slot] = entry.cosmeticId;
+      else if (entry.kind === 'outfit') {
+        if (!save.skins.owned.includes(entry.outfitId)) save.skins.owned.push(entry.outfitId);
+        save.skins.equipped = entry.outfitId;
         engine?.syncFromSave(false);
         network?.sendState(engine.getNetworkState());
       }
       audio.playPickup();
       persistSave(save);
       engine?.syncFromSave(false);
-      ui.addChatMessage('system', '道具商', `已購入 ${entry.name}${entry.kind === 'cosmetic' ? ' 並自動換上！' : '！'}`);
+      ui.showActionToast(`已購入 ${entry.name}${entry.kind === 'outfit' ? ' 並換上' : ''}`, 'safe');
+      ui.addChatMessage('system', '道具商', `已購入 ${entry.name}${entry.kind === 'outfit' ? ' 並自動換上！' : '！'}`);
+      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
       ui.refreshModalIfOpen('item_shop');
       ui.refreshModalIfOpen('wardrobe');
       ui.refreshModalIfOpen('bag');
     },
-    onBuyOrEquipCosmetic: (slot, itemId) => {
-      const sk = getCosmeticItem(save.classId, slot, itemId);
-      if (!sk || sk.id !== itemId) return;
+    onBuyOrEquipOutfit: (outfitId) => {
+      const sk = getOutfitItem(save.classId, outfitId);
+      if (!sk || sk.id !== outfitId) return;
       const owned = save.skins.owned;
-      const isOwned = owned.includes(itemId) || (sk.unlockOnAwakened && save.awakened);
+      const isOwned = owned.includes(outfitId) || (sk.unlockOnAwakened && save.awakened);
       if (!isOwned) {
         if ((save.gold || 0) < sk.price) {
+          ui.showActionToast(`金幣不足！需要 ${sk.price.toLocaleString()} 金`, 'warn');
           ui.addChatMessage('system', '衣櫃', `金幣不足！需要 ${sk.price.toLocaleString()} 金幣購買「${sk.name}」。`);
           return;
         }
         save.gold -= sk.price;
-        owned.push(itemId);
+        owned.push(outfitId);
+        ui.showActionToast(`已購買並換上「${sk.name}」`, 'safe');
         ui.addChatMessage('system', '衣櫃', `已購買並換上「${sk.name}」（${sk.bonusLabel}）！`);
       } else {
+        ui.showActionToast(`已換上「${sk.name}」`, 'info');
         ui.addChatMessage('system', '衣櫃', `已換上「${sk.name}」（${sk.bonusLabel}）！`);
       }
-      save.skins.equipped[slot] = itemId;
+      save.skins.equipped = outfitId;
       audio.playPickup();
       persistSave(save);
       engine?.syncFromSave(false);
       network?.sendState(engine.getNetworkState());
+      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
       ui.refreshModalIfOpen('wardrobe');
       ui.refreshModalIfOpen('bag');
     },
@@ -619,20 +647,26 @@ async function bootstrap() {
       if (res) {
         persistSave(save);
         engine?.syncFromSave(false);
+        ui.showActionToast(`已裝備 ${res.equipped.name}`, 'safe');
         ui.addChatMessage('system', '裝備', `已裝備 ${res.equipped.name}${res.keptEnhance > 0 ? `（無損繼承 +${res.keptEnhance}）` : ''}`);
+        ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
       }
     },
     onEquipBest: () => {
       const ch = equipBestAll(save);
       persistSave(save);
       engine?.syncFromSave(false);
+      ui.showActionToast(ch > 0 ? `已一鍵換上 ${ch} 件最強裝備` : '目前已係最強配置', 'info');
       ui.addChatMessage('system', '裝備', ch > 0 ? `已一鍵換上 ${ch} 件更強裝備（武器強化無損繼承）` : '目前已係最強配置！');
+      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
     },
     onSalvageBag: () => {
       const res = salvageCommonAndWeak(save);
       persistSave(save);
       engine?.syncFromSave(false);
+      ui.showActionToast(res.count > 0 ? `分解 ${res.count} 件獲 ${res.totalGold} 金` : '冇可分解嘅低階裝備', 'info');
       ui.addChatMessage('system', '背囊', res.count > 0 ? `已分解 ${res.count} 件裝備，獲 ${res.totalGold} 金幣${res.totalPetExp ? ` ＋ 小翼經驗 ${res.totalPetExp}` : ''}` : '冇可分解嘅低階裝備');
+      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
     },
     onClaimBounty: (taskId) => {
       const t = save.daily?.tasks?.find((x) => x.id === taskId);
@@ -716,7 +750,8 @@ async function bootstrap() {
     audio,
     {
       getPlayerClassId: () => save.classId,
-      isUiBusy: () => Boolean(ui.activeModal || ui.forgeBusy),
+      getPlayerOutfitId: () => save.skins?.equipped,
+      isUiBusy: () => Boolean(ui.activeModal || forgeActive),
       onDialogueActive: (flag) => engine?.setDialogueActive(flag),
       onUnlockCg: (key) => unlockCg(key),
       onSceneComplete: (sceneId) => {
@@ -728,6 +763,8 @@ async function bootstrap() {
   ui.setCutscene(cutscene);
 
   engine = new GameEngine(canvas, assets, audio, {
+    isUiBlocking: () => Boolean(ui.activeModal || ui.chatOpen),
+    onSafeZoneEnter: (vName) => ui.showActionToast(`已進入${vName || '安全區'}・自動回復 HP/MP`, 'safe'),
     onHudUpdate: (hud) => ui.updateHud(hud, save),
     onStateSync: (state) => network?.sendState(state),
     onSaveNeeded: () => persistSave(save),
@@ -753,14 +790,19 @@ async function bootstrap() {
     onNpcInteract: (npcId) => {
       // 1. 主線最高優先
       if (npcId === 'blacksmith') {
-        if (!hasDone('ch1_afuk')) {
-          markDone('ch1_afuk');
+        if (!hasDone('ch1_afuk') && !pendingStoryTriggers.has('ch1_afuk')) {
+          pendingStoryTriggers.add('ch1_afuk');
           cutscene.play(STORY_SCENES.ch1_afuk, {
             onComplete: () => {
-              save.stones = (save.stones || 0) + 5;
-              persistSave(save);
-              engine.syncFromSave(false);
-              ui.addChatMessage('system', '劇情獎勵', '鐵匠阿福免費贈送「祝福強化石 ×5」！快衝上 +3 吧！');
+              pendingStoryTriggers.delete('ch1_afuk');
+              if (!hasDone('ch1_afuk')) {
+                markDone('ch1_afuk');
+                save.stones = (save.stones || 0) + 5;
+                persistSave(save);
+                engine.syncFromSave(false);
+                ui.showActionToast('獲得阿福贈送：祝福強化石 ×5', 'safe');
+                ui.addChatMessage('system', '劇情獎勵', '鐵匠阿福免費贈送「祝福強化石 ×5」！快衝上 +3 吧！');
+              }
               ui.openModal('forge');
             },
           });
@@ -817,10 +859,10 @@ async function bootstrap() {
             ui.openModal('item_shop', { npc: vNpc });
           } else {
             ui.sideModalTab = 'regional';
-            ui.openModal('side_quests');
+            ui.openModal('side_quests', { npc: vNpc });
           }
         };
-        if ((firstMeet || vNpc.role === 'quest_npc') && vNpc.talkScene) {
+        if (firstMeet && vNpc.talkScene) {
           cutscene.play(vNpc.talkScene, { onComplete: openRolePanel });
         } else {
           openRolePanel();

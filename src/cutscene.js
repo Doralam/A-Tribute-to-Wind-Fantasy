@@ -10,7 +10,8 @@
  * - 非阻斷側邊賀電氣泡 showSideToast()（Lv.5 技 2 解鎖、Boss 50% 小翼「噗扭！」庇護）
  */
 
-import { SVG_ICONS, CG_CATALOG, CLASSES, createPortraitDataUrl } from './assetManifest.js';
+import { SVG_ICONS, CG_CATALOG, CLASSES, createPortraitDataUrl, getOutfitImage } from './assetManifest.js';
+import { renderOutfitPortraitDataUrl } from './skins.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -60,6 +61,22 @@ export class CutsceneEngine {
     this.typeTimer = null;
     this.state = null;
     this.toastTimer = null;
+    this._onKeyDown = (e) => {
+      if (!this.active || !this.state || this.state.awaitingChoice) return;
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._advance();
+      }
+    };
+    window.addEventListener('keydown', this._onKeyDown);
+  }
+
+  destroy() {
+    clearInterval(this.pollTimer);
+    clearInterval(this.typeTimer);
+    clearTimeout(this.toastTimer);
+    window.removeEventListener('keydown', this._onKeyDown);
   }
 
   getCgUrl(assetKey) {
@@ -70,7 +87,9 @@ export class CutsceneEngine {
     if (speakerKey === 'player') {
       const clsId = this.cb.getPlayerClassId?.() || 'maid';
       const cls = CLASSES[clsId] || CLASSES.maid;
-      return createPortraitDataUrl(this.assets[cls.spriteKey], `cut_player_${clsId}`);
+      const outfitId = this.cb.getPlayerOutfitId?.();
+      return renderOutfitPortraitDataUrl(clsId, outfitId, this.assets[cls.spriteKey], getOutfitImage)
+        || createPortraitDataUrl(this.assets[cls.spriteKey], `cut_player_${clsId}`);
     }
     return this.portraits[speakerKey] || this.portraits.lilith;
   }
@@ -263,17 +282,28 @@ export class CutsceneEngine {
 
     this.avgLayer.querySelector('#cs-root').addEventListener('click', (e) => {
       if (e.target.closest('.cs-choice-btn') || e.target.closest('#cs-skip-btn')) return;
-      if (st.charIdx < fullText.length) {
-        clearInterval(this.typeTimer);
-        st.charIdx = fullText.length;
-        textEl.textContent = fullText;
-        this._finishTyping(line, choicesEl, hintEl);
-      } else if (!st.awaitingChoice) {
-        this.audio?.playClick?.();
-        st.idx += 1;
-        this._renderFrame();
-      }
+      this._advance();
     });
+  }
+
+  _advance() {
+    const st = this.state;
+    if (!st || st.idx >= st.lines.length) return;
+    const line = st.lines[st.idx];
+    const fullText = line.text || '';
+    const textEl = this.avgLayer.querySelector('#cs-text');
+    const choicesEl = this.avgLayer.querySelector('#cs-choices');
+    const hintEl = this.avgLayer.querySelector('#cs-hint');
+    if (st.charIdx < fullText.length) {
+      clearInterval(this.typeTimer);
+      st.charIdx = fullText.length;
+      if (textEl) textEl.textContent = fullText;
+      if (choicesEl && hintEl) this._finishTyping(line, choicesEl, hintEl);
+    } else if (!st.awaitingChoice) {
+      this.audio?.playClick?.();
+      st.idx += 1;
+      this._renderFrame();
+    }
   }
 
   _finishTyping(line, choicesEl, hintEl) {

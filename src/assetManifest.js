@@ -535,36 +535,36 @@ export function createPortraitDataUrl(img, cacheKey) {
   return url;
 }
 
-// V3.1 換裝皮膚水彩 PNG 非同步快取載入（按職業按需預載，絕不拖慢首屏）
-const cosmeticImgCache = new Map();
-const cosmeticPending = new Set();
+// V3.2 專屬水彩時裝 PNG 非同步快取載入（按職業按需預載，絕不拖慢首屏）
+const outfitImgCache = new Map();
+const outfitPending = new Set();
 
-export function getCosmeticImage(src, onLoad) {
+export function getOutfitImage(src, onLoad) {
   if (!src) return null;
-  const cached = cosmeticImgCache.get(src);
+  const cached = outfitImgCache.get(src);
   if (cached) return cached;
-  if (!cosmeticPending.has(src)) {
-    cosmeticPending.add(src);
+  if (!outfitPending.has(src)) {
+    outfitPending.add(src);
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      cosmeticImgCache.set(src, img);
-      cosmeticPending.delete(src);
+      outfitImgCache.set(src, img);
+      outfitPending.delete(src);
       onLoad?.(src, img);
     };
     img.onerror = () => {
-      cosmeticPending.delete(src);
-      console.warn(`[AssetManifest] 無法載入皮膚素材：${src}`);
+      outfitPending.delete(src);
+      console.warn(`[AssetManifest] 無法載入時裝素材：${src}`);
     };
     img.src = src;
   }
   return null;
 }
 
-export function preloadCosmeticPaths(paths, onAnyLoaded) {
+export function preloadOutfitPaths(paths, onAnyLoaded) {
   if (!Array.isArray(paths) || !paths.length) return;
   for (const p of paths) {
-    getCosmeticImage(p, onAnyLoaded);
+    getOutfitImage(p, onAnyLoaded);
   }
 }
 

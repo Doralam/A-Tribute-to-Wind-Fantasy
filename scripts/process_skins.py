@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """
-scripts/process_skins.py — V3.1 Modular Watercolor Cosmetics Processor
+scripts/process_skins.py — V3.2 Outfit-Only Watercolor Skin Processor
 
-1. Processes the 9 AI-generated weapon-free bodies & Tier-1 outfits into
-   transparent, defringed, foot-centered 256px quantized PNGs in public/assets/skins/.
-2. Generates the 11 remaining class-exclusive outfits using strict high-res
+1. Processes the AI-generated Tier-1 watercolor outfits into transparent,
+   defringed, foot-centered 256px quantized PNGs in public/assets/skins/.
+2. Generates the remaining class-exclusive outfits using strict high-res
    clothing-only HSV/diff masks (ZERO face/skin/hair/outline tint leakage).
-3. Slices the Chrome-rendered 4x supersampled painterly watercolor weapon &
-   headgear sheets into 20 weapons (<=160px) and 20 headgears (<=112px).
-4. Builds visual QA contact sheets in the conversation scratch directory.
+3. Builds an outfit visual QA contact sheet in the conversation scratch directory.
 """
 
 from __future__ import annotations
@@ -427,47 +425,6 @@ def make_gunner_variants(classic_raw: Image.Image) -> dict[str, Image.Image]:
     }
 
 
-def trim_and_fit(rgba: Image.Image, max_side: int, pad: int = 2) -> Image.Image:
-    a = rgba.getchannel("A")
-    bbox = a.point(lambda v: 255 if v >= 16 else 0).getbbox()
-    if not bbox:
-        return Image.new("RGBA", (32, 32), (0, 0, 0, 0))
-    w, h = rgba.size
-    x0 = max(0, bbox[0] - pad)
-    y0 = max(0, bbox[1] - pad)
-    x1 = min(w, bbox[2] + pad)
-    y1 = min(h, bbox[3] + pad)
-    cropped = rgba.crop((x0, y0, x1, y1))
-    cw, ch = cropped.size
-    scale = min(1.0, (max_side - 4) / max(cw, ch))
-    nw = max(1, int(round(cw * scale)))
-    nh = max(1, int(round(ch * scale)))
-    resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
-    out = Image.new("RGBA", (nw + 4, nh + 4), (0, 0, 0, 0))
-    out.paste(resized, (2, 2), resized)
-    return out
-
-
-def slice_grid_sheet(sheet_path: Path, names_grid: list[list[str]], max_side: int) -> dict[str, Image.Image]:
-    """Slice a 4-col x 5-row transparent PNG sheet rendered by Chrome headless."""
-    results: dict[str, Image.Image] = {}
-    with Image.open(sheet_path) as im:
-        rgba = im.convert("RGBA")
-        rows = len(names_grid)
-        cols = len(names_grid[0])
-        cell_w = rgba.width // cols
-        cell_h = rgba.height // rows
-        for r, row_names in enumerate(names_grid):
-            for c, name in enumerate(row_names):
-                cell = rgba.crop((c * cell_w, r * cell_h, (c + 1) * cell_w, (r + 1) * cell_h))
-                fitted = trim_and_fit(cell, max_side=max_side)
-                out_path = OUT_DIR / f"{name}.png"
-                size_b = quantize_save_png(fitted, out_path, colors=256)
-                results[name] = fitted
-                print(f"  [SLICE] {name:26s} -> {fitted.size[0]:3d}x{fitted.size[1]:3d} ({size_b/1024:4.1f} KB)")
-    return results
-
-
 def make_checker(w: int, h: int, sq: int = 12) -> Image.Image:
     bg = Image.new("RGBA", (w, h), (236, 232, 224, 255))
     d = ImageDraw.Draw(bg)
@@ -481,14 +438,14 @@ def make_checker(w: int, h: int, sq: int = 12) -> Image.Image:
 def build_outfits_qa(outfits: dict[str, Image.Image], out_path: Path) -> None:
     classes = ["maid", "butler", "knight", "mage", "gunner"]
     rows = {
-        "maid": ["body_maid_classic", "outfit_maid_sakura", "outfit_maid_alice", "outfit_maid_seraph"],
-        "butler": ["body_butler_classic", "outfit_butler_white", "outfit_butler_rose", "outfit_butler_seraph"],
-        "knight": ["body_knight_classic", "outfit_knight_azure", "outfit_knight_dawn", "outfit_knight_seraph"],
-        "mage": ["body_mage_classic", "outfit_mage_sakura", "outfit_mage_forest", "outfit_mage_seraph"],
-        "gunner": ["body_gunner_classic", "outfit_gunner_sky", "outfit_gunner_crimson", "outfit_gunner_seraph"],
+        "maid": ["outfit_maid_sakura", "outfit_maid_alice", "outfit_maid_seraph"],
+        "butler": ["outfit_butler_white", "outfit_butler_rose", "outfit_butler_seraph"],
+        "knight": ["outfit_knight_azure", "outfit_knight_dawn", "outfit_knight_seraph"],
+        "mage": ["outfit_mage_sakura", "outfit_mage_forest", "outfit_mage_seraph"],
+        "gunner": ["outfit_gunner_sky", "outfit_gunner_crimson", "outfit_gunner_seraph"],
     }
     cw, ch = 228, 286
-    sheet = make_checker(cw * 4, ch * 5, sq=14)
+    sheet = make_checker(cw * 3, ch * 5, sq=14)
     draw = ImageDraw.Draw(sheet)
     for r, cls in enumerate(classes):
         for c, key in enumerate(rows[cls]):
@@ -498,31 +455,7 @@ def build_outfits_qa(outfits: dict[str, Image.Image], out_path: Path) -> None:
             py = y0 + ch - 26 - im.height
             sheet.alpha_composite(im, (px, py))
             draw.line([(x0 + 18, y0 + ch - 26), (x0 + cw - 18, y0 + ch - 26)], fill=(196, 120, 82, 190), width=1)
-            draw.text((x0 + 10, y0 + ch - 21), key.replace("outfit_", "").replace("body_", ""), fill=(42, 33, 53, 255))
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out_path)
-    print(f"[QA] Saved {out_path} ({sheet.size[0]}x{sheet.size[1]})")
-
-
-def build_props_qa(weapons: dict[str, Image.Image], headgears: dict[str, Image.Image], out_path: Path) -> None:
-    def grid_draw(items: dict[str, Image.Image], x_off: int, title: str, sheet: Image.Image, draw: ImageDraw.Draw):
-        draw.text((x_off + 12, 8), title, fill=(42, 33, 53, 255))
-        keys = list(items.keys())
-        cw, ch = 152, 140
-        for idx, k in enumerate(keys):
-            r, c = divmod(idx, 4)
-            im = items[k]
-            x0, y0 = x_off + c * cw, 30 + r * ch
-            sc = min(1.0, 118 / max(im.width, im.height))
-            dw, dh = max(1, int(im.width * sc)), max(1, int(im.height * sc))
-            rim = im.resize((dw, dh), Image.Resampling.LANCZOS) if sc < 1.0 else im
-            sheet.alpha_composite(rim, (x0 + (cw - dw) // 2, y0 + (ch - 24 - dh) // 2))
-            draw.text((x0 + 8, y0 + ch - 20), k.replace("wpn_", "").replace("head_", ""), fill=(42, 33, 53, 255))
-
-    sheet = make_checker(152 * 8 + 24, 30 + 140 * 5 + 10, sq=12)
-    draw = ImageDraw.Draw(sheet)
-    grid_draw(weapons, 0, "WEAPONS (4 per class)", sheet, draw)
-    grid_draw(headgears, 152 * 4 + 24, "HEADGEARS (4 per class)", sheet, draw)
+            draw.text((x0 + 10, y0 + ch - 21), key.replace("outfit_", ""), fill=(42, 33, 53, 255))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path)
     print(f"[QA] Saved {out_path} ({sheet.size[0]}x{sheet.size[1]})")
@@ -530,68 +463,45 @@ def build_props_qa(weapons: dict[str, Image.Image], headgears: dict[str, Image.I
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--outfits-only", action="store_true")
-    parser.add_argument("--slices-only", action="store_true")
+    parser.add_argument("--qa-only", action="store_true", help="Build contact sheet from existing public/assets/skins/outfit_*.png")
     args = parser.parse_args()
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
 
-    if not args.slices_only:
-        print("=== Processing 9 AI watercolor bodies/outfits + 11 masked watercolor variants ===")
-        raw = {}
-        for name in AI_SOURCES:
-            raw[name] = load_clean_raw(name)
-            print(f"  [AI] Loaded & removed bg: {name} {raw[name].size}")
+    if args.qa_only:
+        existing = {}
+        for p in sorted(OUT_DIR.glob("outfit_*.png")):
+            with Image.open(p) as im:
+                existing[p.stem] = im.convert("RGBA")
+        build_outfits_qa(existing, SCRATCH_DIR / "skins_outfits_qa.png")
+        return
 
-        raw.update(make_maid_variants(raw["body_maid_classic"], raw["outfit_maid_sakura"]))
-        raw.update(make_butler_variants(raw["body_butler_classic"], raw["outfit_butler_white"]))
-        raw.update(make_knight_variants(raw["outfit_knight_azure"]))
-        raw.update(make_mage_variants(raw["body_mage_classic"], raw["outfit_mage_sakura"]))
-        raw.update(make_gunner_variants(raw["body_gunner_classic"]))
+    print("=== Processing 15 class-exclusive watercolor outfits (outfit_*.png) ===")
+    raw = {}
+    for name in AI_SOURCES:
+        raw[name] = load_clean_raw(name)
+        print(f"  [AI] Loaded & removed bg: {name} {raw[name].size}")
 
-        processed_outfits: dict[str, Image.Image] = {}
-        total_bytes = 0
-        for name, rgba in sorted(raw.items()):
-            aligned = trim_scale_align(rgba, target_h=256)
-            out_path = OUT_DIR / f"{name}.png"
-            size_b = quantize_save_png(aligned, out_path, colors=256)
-            total_bytes += size_b
-            processed_outfits[name] = aligned
-            print(f"  [SAVE] {name:24s} {aligned.size[0]:3d}x{aligned.size[1]:3d}  {size_b/1024:5.1f} KB")
-        print(f"Outfits total: {len(processed_outfits)} PNGs, {total_bytes/1024:.1f} KB")
-        build_outfits_qa(processed_outfits, SCRATCH_DIR / "skins_outfits_qa.png")
+    raw.update(make_maid_variants(raw["body_maid_classic"], raw["outfit_maid_sakura"]))
+    raw.update(make_butler_variants(raw["body_butler_classic"], raw["outfit_butler_white"]))
+    raw.update(make_knight_variants(raw["outfit_knight_azure"]))
+    raw.update(make_mage_variants(raw["body_mage_classic"], raw["outfit_mage_sakura"]))
+    raw.update(make_gunner_variants(raw["body_gunner_classic"]))
 
-    if not args.outfits_only:
-        wpn_sheet = SCRATCH_DIR / "sheet_weapons_raw.png"
-        head_sheet = SCRATCH_DIR / "sheet_headgears_raw.png"
-        if not wpn_sheet.exists() or not head_sheet.exists():
-            print("Skipping slices: raw sheets not generated yet.")
-            return
-        print("=== Slicing 20 watercolor weapons & 20 watercolor headgears ===")
-        weapons = slice_grid_sheet(
-            wpn_sheet,
-            [
-                ["wpn_maid_classic", "wpn_maid_sakura", "wpn_maid_coral", "wpn_maid_seraph"],
-                ["wpn_butler_classic", "wpn_butler_rose", "wpn_butler_starlight", "wpn_butler_seraph"],
-                ["wpn_knight_classic", "wpn_knight_emerald", "wpn_knight_dawn", "wpn_knight_seraph"],
-                ["wpn_mage_classic", "wpn_mage_sakura", "wpn_mage_forest", "wpn_mage_seraph"],
-                ["wpn_gunner_classic", "wpn_gunner_brass", "wpn_gunner_crimson", "wpn_gunner_seraph"],
-            ],
-            max_side=160,
-        )
-        headgears = slice_grid_sheet(
-            head_sheet,
-            [
-                ["head_maid_sakura_bow", "head_maid_bunny_lace", "head_maid_floral_bonnet", "head_maid_seraph_tiara"],
-                ["head_butler_tophat", "head_butler_laurel", "head_butler_star_beret", "head_butler_seraph_halo"],
-                ["head_knight_wing_circlet", "head_knight_plume", "head_knight_crimson_crest", "head_knight_seraph_crown"],
-                ["head_mage_star_charm", "head_mage_blossom", "head_mage_crystal_tiara", "head_mage_seraph_astrolabe"],
-                ["head_gunner_goggles", "head_gunner_plume", "head_gunner_coral_crest", "head_gunner_seraph_halo"],
-            ],
-            max_side=112,
-        )
-        build_props_qa(weapons, headgears, SCRATCH_DIR / "skins_props_qa.png")
+    processed_outfits: dict[str, Image.Image] = {}
+    total_bytes = 0
+    for name, rgba in sorted(raw.items()):
+        if not name.startswith("outfit_"):
+            continue
+        aligned = trim_scale_align(rgba, target_h=256)
+        out_path = OUT_DIR / f"{name}.png"
+        size_b = quantize_save_png(aligned, out_path, colors=256)
+        total_bytes += size_b
+        processed_outfits[name] = aligned
+        print(f"  [SAVE] {name:24s} {aligned.size[0]:3d}x{aligned.size[1]:3d}  {size_b/1024:5.1f} KB")
+    print(f"Outfits total: {len(processed_outfits)} PNGs, {total_bytes/1024:.1f} KB")
+    build_outfits_qa(processed_outfits, SCRATCH_DIR / "skins_outfits_qa.png")
 
 
 if __name__ == "__main__":

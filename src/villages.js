@@ -1,11 +1,11 @@
 /**
- * src/villages.js — V3.0
+ * src/villages.js — V3.2
  * 6 大獨立地圖小村落安全區、18 位全新村落 NPC（每圖 1 裝備商 + 1 道具商 + 1 等級對應任務 NPC）、
  * 互動劇情對話、裝備／道具商店貨單。
  */
 
 import { MAPS, MAP_ORDER } from './assetManifest.js';
-import { CLASS_COSMETICS, SLOT_META } from './skins.js';
+import { CLASS_OUTFITS } from './skins.js';
 
 export const VILLAGES = {
   angel_city: {
@@ -14,7 +14,6 @@ export const VILLAGES = {
     name: '天使城・市集角',
     safeType: 'angel_plaza',
     safeZone: { maxX: 1265 },
-    featuredSkin: 'sakura_bride',
     stalls: [
       { kind: 'equip', x: 415, y: 705, color: '#e6b85c', label: '裝備攤' },
       { kind: 'item', x: 545, y: 760, color: '#5cc8a2', label: '雜貨舖' },
@@ -64,7 +63,7 @@ export const VILLAGES = {
         y: 790,
         tintFilter: '',
         idleBubbles: [
-          '紅水藍水齊晒，仲有櫻花換裝皮膚！',
+          '紅水藍水齊晒，仲有專屬水彩換裝時裝！',
           '買多十支紅水掛機穩陣好多㗎！',
           '想幫小翼加餐？我哋有寵物糖果賣！',
         ],
@@ -74,7 +73,7 @@ export const VILLAGES = {
           title: '雜貨娘・波比',
           letterbox: false,
           lines: [
-            { speaker: 'npc_merchant_item', side: 'left', name: '雜貨娘・波比', anim: 'bounce', emotionIcon: 'heart', text: '歡迎光臨波比雜貨籃！紅藥水、藍藥水、強化石同最新「櫻吹雪花嫁」換裝皮膚都有得睇！' },
+            { speaker: 'npc_merchant_item', side: 'left', name: '雜貨娘・波比', anim: 'bounce', emotionIcon: 'heart', text: '歡迎光臨波比雜貨籃！紅藥水、藍藥水、強化石同最新職業專屬水彩換裝時裝都有得睇！' },
             {
               speaker: 'npc_merchant_item', side: 'left', name: '雜貨娘・波比', emotionIcon: 'sparkle',
               text: '我啲藥水係用天使城清晨泉水調配嘅，飲落仲有淡淡水蜜桃味㗎～',
@@ -128,7 +127,6 @@ export const VILLAGES = {
     name: '翡翠營地小村',
     safeType: 'circle',
     safeZone: { cx: 315, cy: 695, r: 215 },
-    featuredSkin: 'emerald_elf',
     stalls: [
       { kind: 'equip', x: 250, y: 600, color: '#58b878', label: '林間裝舖' },
       { kind: 'item', x: 405, y: 625, color: '#e6b85c', label: '草藥攤' },
@@ -143,7 +141,7 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_equip',
         x: 255,
         y: 635,
-        tintFilter: 'hue-rotate(84deg) saturate(1.08)',
+        tintFilter: '',
         idleBubbles: [
           'Lv.11–20 精靈木紋武防，森林必備！',
           '對付翡翠巨狼記住換返件高防甲！',
@@ -169,9 +167,9 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_item',
         x: 405,
         y: 660,
-        tintFilter: 'hue-rotate(28deg) saturate(1.1)',
+        tintFilter: '',
         idleBubbles: [
-          '林間鮮採草藥紅水，仲有精靈皮膚！',
+          '林間鮮採草藥紅水，仲有專屬水彩時裝！',
           '開始有防爆守護卷可以補給喇！',
           '唔好喺霧入面唔記得帶藍水呀～',
         ],
@@ -181,7 +179,7 @@ export const VILLAGES = {
           title: '草藥師・小露',
           letterbox: false,
           lines: [
-            { speaker: 'npc_merchant_item', side: 'left', name: '草藥師・小露', anim: 'bounce', emotionIcon: 'heart', text: '呢度嘅霧氣潮濕，記得帶多幾支紅水藍水！我仲有「翡翠森精靈」皮膚同防爆卷賣呀！' },
+            { speaker: 'npc_merchant_item', side: 'left', name: '草藥師・小露', anim: 'bounce', emotionIcon: 'heart', text: '呢度嘅霧氣潮濕，記得帶多幾支紅水藍水！我仲有職業專屬水彩時裝同防爆卷賣呀！' },
           ],
         },
       },
@@ -194,7 +192,7 @@ export const VILLAGES = {
         spriteKey: 'npc_quest_ranger',
         x: 345,
         y: 780,
-        tintFilter: 'hue-rotate(-10deg) saturate(1.15)',
+        tintFilter: '',
         idleBubbles: [
           '迷霧越嚟越濃，幫手清理毒菇精靈！',
           '小心唔好畀紫孢子噴到打噴嚏！',
@@ -220,7 +218,6 @@ export const VILLAGES = {
     name: '珊瑚港小漁村',
     safeType: 'circle',
     safeZone: { cx: 345, cy: 485, r: 195 },
-    featuredSkin: 'coral_summer',
     stalls: [
       { kind: 'equip', x: 255, y: 405, color: '#3eb2e6', label: '海灣裝舖' },
       { kind: 'item', x: 430, y: 415, color: '#f29e6d', label: '漁村雜貨' },
@@ -235,7 +232,7 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_equip',
         x: 260,
         y: 440,
-        tintFilter: 'hue-rotate(168deg) saturate(1.12)',
+        tintFilter: '',
         idleBubbles: [
           '珊瑚貝殼鑲邊裝備，防水又醒神！',
           '海蟹鉗夾人好痛，快啲換套 Lv.25 甲！',
@@ -260,9 +257,9 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_item',
         x: 425,
         y: 448,
-        tintFilter: 'hue-rotate(162deg) saturate(1.18)',
+        tintFilter: '',
         idleBubbles: [
-          '今日特供「珊瑚海風裝」換裝皮膚！',
+          '今日特供職業專屬水彩換裝時裝！',
           '藥水補給好再落淺灘追泡泡海星！',
           '海邊風大，小心整濕啲強化石～',
         ],
@@ -272,7 +269,7 @@ export const VILLAGES = {
           title: '貝殼娘・可可',
           letterbox: false,
           lines: [
-            { speaker: 'npc_merchant_item', side: 'left', name: '貝殼娘・可可', emotionIcon: 'heart', text: '歡迎嚟到珊瑚港小漁村！換套清爽嘅「珊瑚海風裝」喺沙灘打卡最啱數！' },
+            { speaker: 'npc_merchant_item', side: 'left', name: '貝殼娘・可可', emotionIcon: 'heart', text: '歡迎嚟到珊瑚港小漁村！換套心水嘅專屬水彩時裝喺沙灘打卡最啱數！' },
           ],
         },
       },
@@ -285,7 +282,7 @@ export const VILLAGES = {
         spriteKey: 'npc_quest_ranger',
         x: 345,
         y: 575,
-        tintFilter: 'hue-rotate(155deg) saturate(1.05)',
+        tintFilter: '',
         idleBubbles: [
           '海灣燈塔唔夠光，要搵海星微光！',
           '睇到地下藍水圈就快啲拉開手指閃！',
@@ -311,7 +308,6 @@ export const VILLAGES = {
     name: '星落礦工前哨村',
     safeType: 'circle',
     safeZone: { cx: 485, cy: 790, r: 190 },
-    featuredSkin: 'starlight_witch',
     stalls: [
       { kind: 'equip', x: 395, y: 715, color: '#9970f5', label: '晶石武防' },
       { kind: 'item', x: 565, y: 725, color: '#5cb8ff', label: '星礦補給' },
@@ -326,7 +322,7 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_equip',
         x: 400,
         y: 750,
-        tintFilter: 'hue-rotate(235deg) saturate(1.15)',
+        tintFilter: '',
         idleBubbles: [
           '星晶鍛造武器，打魔像勁順手！',
           'Lv.31–40 高階裝備呢度有得直接買！',
@@ -351,9 +347,9 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_item',
         x: 565,
         y: 760,
-        tintFilter: 'hue-rotate(242deg) saturate(1.18)',
+        tintFilter: '',
         idleBubbles: [
-          '夢幻「星辰夜幕裝」今日限量上架！',
+          '夢幻專屬水彩換裝時裝今日限量上架！',
           '礦坑補給品齊備：紅藍水＋強化石！',
           '記住幫小翼買多粒糖果補充體力～',
         ],
@@ -363,7 +359,7 @@ export const VILLAGES = {
           title: '礦村姐・星奈',
           letterbox: false,
           lines: [
-            { speaker: 'npc_merchant_item', side: 'left', name: '礦村姐・星奈', anim: 'bounce', emotionIcon: 'heart', text: '峽谷夜晚凍冰冰，飲返支熱藥水定買套「星辰夜幕裝」保暖兼發光都一流呀！' },
+            { speaker: 'npc_merchant_item', side: 'left', name: '礦村姐・星奈', anim: 'bounce', emotionIcon: 'heart', text: '峽谷夜晚凍冰冰，飲返支熱藥水定換套專屬水彩時裝保暖兼有柔光點綴都一流呀！' },
           ],
         },
       },
@@ -376,7 +372,7 @@ export const VILLAGES = {
         spriteKey: 'npc_quest_ranger',
         x: 485,
         y: 865,
-        tintFilter: 'hue-rotate(225deg) saturate(1.12)',
+        tintFilter: '',
         idleBubbles: [
           '啲水晶魔像半夜震到我哋瞓唔著！',
           '幫手鎮壓 6 隻水晶魔像保住礦道！',
@@ -402,7 +398,6 @@ export const VILLAGES = {
     name: '落日調查團營村',
     safeType: 'circle',
     safeZone: { cx: 350, cy: 845, r: 195 },
-    featuredSkin: 'crimson_noble',
     stalls: [
       { kind: 'equip', x: 265, y: 765, color: '#e0635e', label: '遺跡裝舖' },
       { kind: 'item', x: 430, y: 775, color: '#f2a84b', label: '遠征補給' },
@@ -417,7 +412,7 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_equip',
         x: 270,
         y: 800,
-        tintFilter: 'hue-rotate(336deg) saturate(1.25)',
+        tintFilter: '',
         idleBubbles: [
           '出土聖亞里昂遺物級 Lv.41–50 裝備！',
           '去挑機石像鬼記得換史詩裝！',
@@ -442,9 +437,9 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_item',
         x: 428,
         y: 810,
-        tintFilter: 'hue-rotate(322deg) saturate(1.22)',
+        tintFilter: '',
         idleBubbles: [
-          '「緋紅貴族裝」氣場爆燈，必試！',
+          '高階專屬水彩時裝氣場爆燈，必試！',
           '高階副本記得補滿紅水藍水！',
           '衝裝防爆卷隨時可以喺度入貨。',
         ],
@@ -454,7 +449,7 @@ export const VILLAGES = {
           title: '補給員・茜',
           letterbox: false,
           lines: [
-            { speaker: 'npc_merchant_item', side: 'left', name: '補給員・茜', anim: 'bounce', emotionIcon: 'heart', text: '遺跡高空風沙大，飲支補給水再換上「緋紅貴族裝」，連石像鬼都會被你鎮住呀！' },
+            { speaker: 'npc_merchant_item', side: 'left', name: '補給員・茜', anim: 'bounce', emotionIcon: 'heart', text: '遺跡高空風沙大，飲支補給水再換上高階專屬水彩時裝，連石像鬼都會被你鎮住呀！' },
           ],
         },
       },
@@ -467,7 +462,7 @@ export const VILLAGES = {
         spriteKey: 'npc_quest_ranger',
         x: 350,
         y: 920,
-        tintFilter: 'hue-rotate(328deg) saturate(1.18)',
+        tintFilter: '',
         idleBubbles: [
           '尋找斷罪之翼遺落嘅刻字懷錶…',
           '烈焰幽靈其實只係執著往事嘅魂魄。',
@@ -493,7 +488,6 @@ export const VILLAGES = {
     name: '雲端聖光前哨村',
     safeType: 'circle',
     safeZone: { cx: 475, cy: 825, r: 185 },
-    featuredSkin: 'seraphim_white',
     stalls: [
       { kind: 'equip', x: 390, y: 760, color: '#e6be58', label: '聖殿裝庫' },
       { kind: 'item', x: 550, y: 765, color: '#78ccf5', label: '聖光補給' },
@@ -508,7 +502,7 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_equip',
         x: 395,
         y: 795,
-        tintFilter: 'saturate(0.45) brightness(1.14)',
+        tintFilter: '',
         idleBubbles: [
           '終戰頂級 Lv.51–60 裝備現正開放！',
           '呢度係雲端最後安全營，放心整備！',
@@ -533,11 +527,11 @@ export const VILLAGES = {
         spriteKey: 'npc_merchant_item',
         x: 548,
         y: 800,
-        tintFilter: 'saturate(0.4) brightness(1.16)',
+        tintFilter: '',
         idleBubbles: [
-          '傳說「純白聖天使禮裝」現已展出！',
+          '傳說熾天使專屬水彩禮裝現已展出！',
           '最終決戰前記得買齊紅藍水！',
-          '覺醒後純白禮裝可免費解鎖㗎！',
+          '覺醒後傳說禮裝可免費解鎖㗎！',
         ],
         talkScene: {
           id: 'talk_sa_item',
@@ -558,7 +552,7 @@ export const VILLAGES = {
         spriteKey: 'npc_quest_ranger',
         x: 475,
         y: 895,
-        tintFilter: 'saturate(0.55) brightness(1.12)',
+        tintFilter: '',
         idleBubbles: [
           '最後防線！清理祭壇周圍墮落守衛！',
           '約埋朋友一齊入房推王更震撼！',
@@ -660,7 +654,7 @@ export function getEquipShopStock(mapId) {
 
 export function getItemShopStock(mapId, classId = 'maid') {
   const m = MAPS[mapId] || MAPS.angel_city;
-  const cat = CLASS_COSMETICS[classId] || CLASS_COSMETICS.maid;
+  const outfits = CLASS_OUTFITS[classId] || CLASS_OUTFITS.maid;
   const stock = [
     { id: 'red_1', kind: 'redPot', qty: 1, name: '生命紅水', desc: '回復 42% HP + 95', price: 45, iconKey: 'item_redpot' },
     { id: 'red_10', kind: 'redPot', qty: 10, name: '生命紅水 ×10', desc: '優惠組合，掛機必備', price: 400, iconKey: 'item_redpot' },
@@ -673,28 +667,26 @@ export function getItemShopStock(mapId, classId = 'maid') {
   if ((m.recMinLv || 1) >= 11) {
     stock.push({ id: 'scroll_1', kind: 'scroll', qty: 1, name: '防爆守護卷', desc: '+5 以上衝裝防止降級', price: 1800, iconKey: 'item_scroll' });
   }
-  const mapCosmetics = {
-    angel_city: [cat.head[1], cat.weapon[1]],
-    emerald_forest: [cat.outfit[1], cat.head[2]],
-    coral_bay: [cat.head[3]],
-    crystal_canyon: [cat.weapon[2]],
-    crimson_ruins: [cat.outfit[2]],
-    sky_altar: [cat.head[4], cat.weapon[3], cat.outfit[3]],
-  }[mapId] || [cat.head[1]];
+  const mapOutfits = {
+    angel_city: [outfits[1]],
+    emerald_forest: [outfits[1]],
+    coral_bay: [outfits[2]],
+    crystal_canyon: [outfits[2]],
+    crimson_ruins: [outfits[2]],
+    sky_altar: [outfits[3]],
+  }[mapId] || [outfits[1]];
 
-  for (const it of mapCosmetics) {
+  for (const it of mapOutfits) {
     if (!it || it.price <= 0) continue;
-    const slotLabel = SLOT_META[it.slot]?.label || '外觀';
     stock.push({
-      id: `cos_${it.id}`,
-      kind: 'cosmetic',
-      slot: it.slot,
-      cosmeticId: it.id,
+      id: `outfit_${it.id}`,
+      kind: 'outfit',
+      outfitId: it.id,
       qty: 1,
-      name: `${slotLabel}・${it.name}`,
+      name: `時裝・${it.name}`,
       desc: `${it.bonusLabel}｜${it.desc}`,
       price: it.price,
-      previewPath: it.previewPath || it.assetPath,
+      previewPath: it.assetPath,
       iconKey: 'item_skin_box',
     });
   }

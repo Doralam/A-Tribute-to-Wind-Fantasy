@@ -21,7 +21,7 @@ import {
   ITEM_ICONS,
   getItemIconSvg,
   createPortraitDataUrl,
-  getCosmeticImage,
+  getOutfitImage,
 } from './assetManifest.js';
 import {
   BAG_LIMIT,
@@ -46,16 +46,14 @@ import {
   calcFullQuestExp,
 } from './sideQuests.js';
 import {
-  COSMETIC_SLOTS,
-  SLOT_META,
-  getClassSlotItems,
-  getCosmeticItem,
-  normalizeEquippedCosmetics,
-  getCosmeticBonuses,
+  getClassOutfits,
+  getOutfitItem,
+  normalizeEquippedOutfit,
+  getOutfitBonuses,
   formatBonusLabel,
-  getSeraphimSetIds,
-  drawCharacterPaperDoll,
-  renderCosmeticPortraitDataUrl,
+  getSeraphimOutfitId,
+  drawCharacterOutfit,
+  renderOutfitPortraitDataUrl,
 } from './skins.js';
 import {
   getVillage,
@@ -115,19 +113,22 @@ export class GameUI {
     this.albumTab = 'cg';
     this.sideModalTab = 'board'; // 'board' | 'regional' | 'main'
     this.bagTab = 'equip'; // 'equip' | 'items' | 'skins'
-    this.wardrobeSlot = 'outfit'; // 'head' | 'outfit' | 'weapon'
-    this.wardrobePreview = null;
+    this.wardrobePreviewOutfitId = null;
     this.wardrobeRafId = null;
-    this.wardrobeAttackAnim = 0;
+    this.wardrobeHopAnim = 0;
     this.wardrobeTime = 0;
     this.selectedBagUid = null;
     this.selectedItemKey = 'redPot';
     this.equipShopTab = 'buy'; // 'buy' | 'sell'
     this.chatOpen = false;
+    this.emoteOpen = false;
     this.chatTab = 'normal';
     this.chatLogs = { normal: [], broadcast: [], system: [] };
-    this.latestTicker = 'V3.0 登場！拖曳畫面自由走位、6 大村落商店與換裝皮膚已開放。';
+    this.latestTicker = '歡迎嚟到天使城！拖曳畫面自由走位，6 大村落商店與專屬水彩時裝已開放。';
     this.broadcastTimer = null;
+    this.actionToastTimer = null;
+    this._lastComboShown = 0;
+    this._questPillAction = { kind: 'main' };
 
     this.forgeBusy = false;
     this.forgeProgress = 0;
@@ -139,6 +140,16 @@ export class GameUI {
     this.lastNetwork = { mode: 'local', roomCode: 'ANGEL-01', allPlayers: {} };
 
     this._buildHudShell();
+    this._onEscKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (this.cutscene?.isPlaying?.()) return;
+      const lb = this.root.querySelector('.cg-lightbox');
+      if (lb) { lb.remove(); return; }
+      if (this.emoteOpen) { this.toggleEmotePopover(false); return; }
+      if (this.chatOpen) { this.toggleChat(false); return; }
+      if (this.activeModal) { this.closeModal(); }
+    };
+    window.addEventListener('keydown', this._onEscKey);
   }
 
   setCutscene(cs) {
@@ -177,6 +188,9 @@ export class GameUI {
 
   _buildHudShell() {
     this.root.innerHTML = `
+      <div id="low-hp-vignette" class="low-hp-vignette hidden" aria-hidden="true"></div>
+      <div id="action-toast" class="action-toast hidden" role="status" aria-live="polite"></div>
+      <div id="combo-pill" class="combo-pill hidden" aria-hidden="true"></div>
       <div id="broadcast-banner" class="broadcast-banner hidden"></div>
 
       <div id="top-hud" class="top-hud hidden">
@@ -239,8 +253,11 @@ export class GameUI {
             </div>
 
             <div class="right-btn-row">
-              <button id="btn-wardrobe" class="mini-top-btn" type="button" aria-label="換裝皮膚">
-                ${SVG_ICONS.wardrobe}<span>換裝</span>
+              <button id="btn-sound-quick" class="mini-icon-btn" type="button" aria-label="音效開關" title="音效開關">
+                ${this.audio?.isMuted?.() ? SVG_ICONS.soundOff : SVG_ICONS.soundOn}
+              </button>
+              <button id="btn-wardrobe" class="mini-top-btn" type="button" aria-label="專屬時裝">
+                ${SVG_ICONS.wardrobe}<span>時裝</span>
               </button>
               <button id="btn-menu" class="mini-top-btn" type="button" aria-label="開啟選單">
                 ${SVG_ICONS.menu}<span>選單</span>
@@ -277,10 +294,17 @@ export class GameUI {
       </div>
 
       <div id="bottom-dock" class="bottom-dock hidden">
-        <div class="desktop-hint">操作：拖曳畫面或 WASD 移動・點擊小地圖尋路・1/2/3 技能・Q 紅水・B 背囊・M 地圖</div>
+        <div class="desktop-hint">操作：拖曳畫面或 WASD 移動・點擊小地圖尋路・1/2/3 技能・Q 紅水・E 坐下・B 背囊・M 地圖・Esc 關窗</div>
+        <div id="emote-popover" class="crystal-panel emote-popover hidden">
+          <button id="emote-sit-btn" class="emote-sit-btn" type="button">${SVG_ICONS.wing}<span id="emote-sit-lbl">坐下回魔</span></button>
+          <div class="emote-pop-list">
+            ${EMOTES.map((e) => `<button class="emote-btn" data-quick-emote="${e.id}" type="button" title="${esc(e.label)}" aria-label="${esc(e.label)}">${SVG_ICONS[e.svgKey] || ''}</button>`).join('')}
+          </div>
+        </div>
         <div id="chat-ticker" class="chat-ticker" role="button" tabindex="0" aria-label="展開聊天室">
           ${SVG_ICONS.chat}
           <div id="chat-ticker-text" class="chat-ticker-text"></div>
+          <button id="btn-emote-quick" class="chat-emote-btn" type="button" aria-label="表情與坐下" title="表情與坐下">表情</button>
           <span class="chat-ticker-btn">聊天</span>
         </div>
 
@@ -324,12 +348,31 @@ export class GameUI {
       <div id="login-layer"></div>
     `;
 
+    this.root.querySelector('#btn-sound-quick').addEventListener('click', () => {
+      const muted = this.audio?.toggleMute?.();
+      this._syncSoundBtn();
+      this.showActionToast(muted ? '已靜音所有音效與 BGM' : '已開啟音效與 BGM', 'info');
+    });
     this.root.querySelector('#btn-map').addEventListener('click', () => this.openModal('world_map'));
     this.root.querySelector('#btn-menu').addEventListener('click', () => this.openModal('menu'));
     this.root.querySelector('#btn-wardrobe').addEventListener('click', () => this.openModal('wardrobe'));
     this.root.querySelector('#btn-tower-exit').addEventListener('click', () => this.cb.onExitTower?.());
     this.root.querySelector('#btn-call-friends').addEventListener('click', () => this.cb.onCallFriends?.());
     this.root.querySelector('#online-pill').addEventListener('click', () => this.cb.onCallFriends?.());
+    this.root.querySelector('#btn-emote-quick').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleEmotePopover();
+    });
+    this.root.querySelector('#emote-sit-btn').addEventListener('click', () => {
+      this.toggleEmotePopover(false);
+      this.cb.onToggleSit?.();
+    });
+    this.root.querySelectorAll('[data-quick-emote]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onSendEmote?.(btn.dataset.quickEmote);
+        this.toggleEmotePopover(false);
+      });
+    });
     this.root.querySelector('#chat-ticker').addEventListener('click', () => this.toggleChat());
 
     this.root.querySelector('#quest-pill').addEventListener('click', () => {
@@ -338,7 +381,14 @@ export class GameUI {
     });
     this.root.querySelector('#btn-goal-nav').addEventListener('click', (e) => {
       e.stopPropagation();
-      this.cb.onGoalNavigate?.();
+      const act = this._questPillAction || { kind: 'main' };
+      if (act.kind === 'claim_side' && act.qId) {
+        this.cb.onClaimSideQuest?.(act.qId);
+      } else if (act.kind === 'claim_board') {
+        this.cb.onClaimBoardQuest?.();
+      } else {
+        this.cb.onGoalNavigate?.();
+      }
     });
 
     const miniMap = this.root.querySelector('#minimap-canvas');
@@ -420,7 +470,7 @@ export class GameUI {
               </svg>
             </div>
             <h1 class="cover-title-text">天使風色幻想</h1>
-            <div class="cover-ribbon-sub"><span>✦ V3.0 六大村落・換裝皮膚・格子背囊 ✦</span></div>
+            <div class="cover-ribbon-sub"><span>✦ 六大村落・專屬水彩時裝・格子背囊 ✦</span></div>
           </header>
 
           <div class="cover-grid">
@@ -441,7 +491,7 @@ export class GameUI {
             </section>
 
             <section class="cover-form-col">
-              ${wasReset ? `<div class="cover-reset-note">歡迎來到 V3.0《天空的最後誓言》，以全新 Lv.1 出發！</div>` : ''}
+              ${wasReset ? `<div class="cover-reset-note">歡迎來到《天空的最後誓言》，以全新 Lv.1 出發！</div>` : ''}
 
               <label for="login-name" class="cover-label">角色暱稱</label>
               <input id="login-name" class="text-input cover-input" maxlength="14" placeholder="輸入角色暱稱（例：星之羽）" value="${esc(defaultSave.name || '')}" />
@@ -547,7 +597,11 @@ export class GameUI {
 
     requestAnimationFrame(() => {
       const initialCard = cards.find((el) => el.dataset.cls === selectedClass);
-      if (initialCard && selectedClass !== CLASS_ORDER[0]) scrollCardIntoStrip(initialCard, true);
+      if (selectedClass === CLASS_ORDER[0]) {
+        strip.scrollLeft = 0;
+      } else if (initialCard) {
+        scrollCardIntoStrip(initialCard, true);
+      }
       updateNavArrows();
     });
 
@@ -601,8 +655,8 @@ export class GameUI {
     const av = this.root.querySelector('#hud-avatar');
     if (av) {
       const clsId = hud.classId || s?.classId || 'maid';
-      const cos = hud.cosmetics || s?.skins?.equipped;
-      const portraitUrl = renderCosmeticPortraitDataUrl(clsId, cos, this.assets[CLASSES[clsId]?.spriteKey], getCosmeticImage) || this.portraits[clsId] || '';
+      const outfitId = hud.outfitId || s?.skins?.equipped;
+      const portraitUrl = renderOutfitPortraitDataUrl(clsId, outfitId, this.assets[CLASSES[clsId]?.spriteKey], getOutfitImage) || this.portraits[clsId] || '';
       if (av.getAttribute('src') !== portraitUrl) av.src = portraitUrl;
       av.style.filter = '';
     }
@@ -652,14 +706,25 @@ export class GameUI {
       const pillTxt = this.root.querySelector('#quest-pill-text');
       const navBtn = this.root.querySelector('#btn-goal-nav');
       const recs = getRecommendedSideQuests(s, hud.mapId);
-      const readySide = recs.find((r) => r.status === 'ready');
+      const readyRec = recs.find((r) => r.status === 'ready');
+      const bq = s.boardQuests?.active;
+      const readyBoard = (readyRec && readyRec.kind === 'board') || (bq && bq.progress >= bq.target);
+      const readySide = readyRec && readyRec.kind === 'side' ? readyRec : null;
       const g = getGoalStatus(s, hud.mapId);
       if (readySide) {
+        this._questPillAction = { kind: 'claim_side', qId: readySide.quest.id };
         pillDot.classList.remove('gold');
         pillTxt.textContent = `可領獎：${readySide.quest.title} ▸`;
         navBtn.textContent = '領獎';
         navBtn.classList.add('ready');
+      } else if (readyBoard && bq) {
+        this._questPillAction = { kind: 'claim_board' };
+        pillDot.classList.remove('gold');
+        pillTxt.textContent = `委託完成：${bq.title} ▸`;
+        navBtn.textContent = '領獎';
+        navBtn.classList.add('ready');
       } else {
+        this._questPillAction = { kind: 'main' };
         pillDot.classList.toggle('gold', !sideAlert);
         pillTxt.textContent = `${g.title} ▸`;
         navBtn.textContent = g.ready ? '領取' : g.btnText.replace('自動', '');
@@ -741,10 +806,63 @@ export class GameUI {
       }
     }
 
+    const lowHp = !hud.isSafeZone && hud.hp > 0 && (hud.hp / Math.max(1, hud.maxHp)) < 0.28;
+    this.root.querySelector('#low-hp-vignette')?.classList.toggle('hidden', !lowHp);
+    this.root.querySelector('#act-pot')?.classList.toggle('low-hp-pulse', lowHp);
+
+    const comboEl = this.root.querySelector('#combo-pill');
+    const cc = hud.comboCount || 0;
+    if (comboEl) {
+      if (cc >= 2) {
+        comboEl.classList.remove('hidden');
+        comboEl.textContent = `連擊 ×${cc}`;
+        if (cc !== this._lastComboShown) {
+          this._lastComboShown = cc;
+          comboEl.classList.remove('combo-pop');
+          void comboEl.offsetWidth;
+          comboEl.classList.add('combo-pop');
+        }
+      } else {
+        this._lastComboShown = 0;
+        comboEl.classList.add('hidden');
+      }
+    }
+
+    const sitLbl = this.root.querySelector('#emote-sit-lbl');
+    if (sitLbl) sitLbl.textContent = hud.sitting ? '起身行動' : '坐下回魔';
+
     this.root.querySelector('#pot-count').textContent = hud.redPotions;
     this.root.querySelector('#act-auto').classList.toggle('auto-on', Boolean(hud.autoBot));
     this.root.querySelector('#auto-half-pill').classList.toggle('hidden', !hud.autoBot);
     this.root.querySelector('#chat-ticker-text').textContent = this.latestTicker;
+    this._syncSoundBtn();
+  }
+
+  _syncSoundBtn() {
+    const btn = this.root.querySelector('#btn-sound-quick');
+    if (!btn) return;
+    const muted = Boolean(this.audio?.isMuted?.());
+    btn.innerHTML = muted ? SVG_ICONS.soundOff : SVG_ICONS.soundOn;
+    btn.classList.toggle('muted', muted);
+  }
+
+  showActionToast(msg, tone = 'info') {
+    const el = this.root.querySelector('#action-toast');
+    if (!el || !msg) return;
+    el.className = `action-toast tone-${tone}`;
+    el.textContent = msg;
+    clearTimeout(this.actionToastTimer);
+    this.actionToastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
+  }
+
+  toggleEmotePopover(forceOpen = null) {
+    this.audio?.playClick?.();
+    this.emoteOpen = forceOpen === null ? !this.emoteOpen : forceOpen;
+    if (this.emoteOpen && this.chatOpen) {
+      this.chatOpen = false;
+      this.root.querySelector('#chat-sheet')?.classList.add('hidden');
+    }
+    this.root.querySelector('#emote-popover')?.classList.toggle('hidden', !this.emoteOpen);
   }
 
   clearChestTicker(msg) {
@@ -798,9 +916,14 @@ export class GameUI {
   toggleChat(forceOpen = null) {
     this.audio?.playClick?.();
     this.chatOpen = forceOpen === null ? !this.chatOpen : forceOpen;
+    if (this.chatOpen && this.emoteOpen) {
+      this.emoteOpen = false;
+      this.root.querySelector('#emote-popover')?.classList.add('hidden');
+    }
     const sheet = this.root.querySelector('#chat-sheet');
     sheet.classList.toggle('hidden', !this.chatOpen);
     if (this.chatOpen) this._renderChatSheet();
+    this.cb.onModalToggle?.(Boolean(this.activeModal || this.chatOpen));
   }
 
   focusChat() {
@@ -858,7 +981,10 @@ export class GameUI {
     this.activeModal = name;
     this.activeModalPayload = payload;
     this.chatOpen = false;
-    this.root.querySelector('#chat-sheet').classList.add('hidden');
+    this.emoteOpen = false;
+    this.root.querySelector('#chat-sheet')?.classList.add('hidden');
+    this.root.querySelector('#emote-popover')?.classList.add('hidden');
+    this.cb.onModalToggle?.(true);
     this.renderActiveModal(payload);
   }
 
@@ -869,20 +995,24 @@ export class GameUI {
     }
   }
 
-  closeModal() {
+  closeModal(force = false) {
+    if (!force && this.activeModal === 'forge' && this.forgeBusy) {
+      this.showActionToast('武器淬鍊中，請稍候片刻…', 'warn');
+      return;
+    }
     this._stopWardrobeLoop();
-    this.wardrobePreview = null;
+    this.wardrobePreviewOutfitId = null;
     this.activeModal = null;
     this.activeModalPayload = null;
-    this.forgeBusy = false;
     this.root.querySelector('#modal-layer').innerHTML = '';
+    this.cb.onModalToggle?.(Boolean(this.chatOpen));
   }
 
   refreshModalIfOpen(name) {
     if (this.activeModal === name) this.renderActiveModal(this.activeModalPayload);
   }
 
-  refreshCosmeticViews() {
+  refreshOutfitViews() {
     if (this.lastHud) this.updateHud(this.lastHud, this.lastSave);
   }
 
@@ -971,7 +1101,7 @@ export class GameUI {
       </div>
       <div class="menu-grid">
         <button class="menu-tile" data-act="side_quests" type="button">${SVG_ICONS.questScroll}<span>委託與支線</span>${sideDot ? '<span class="tile-sky-dot"></span>' : ''}</button>
-        <button class="menu-tile" data-act="wardrobe" type="button">${SVG_ICONS.wardrobe}<span>換裝皮膚</span></button>
+        <button class="menu-tile" data-act="wardrobe" type="button">${SVG_ICONS.wardrobe}<span>專屬時裝</span></button>
         <button class="menu-tile" data-act="album" type="button">${SVG_ICONS.album}<span>劇情相簿</span></button>
         <button class="menu-tile" data-act="bounty" type="button">${SVG_ICONS.bounty}<span>每日懸賞</span>${bountyDot ? '<span class="red-dot"></span>' : ''}</button>
         <button class="menu-tile" data-act="tower" type="button">${SVG_ICONS.tower}<span>試煉塔</span>${sweepDot ? '<span class="red-dot"></span>' : ''}</button>
@@ -987,7 +1117,7 @@ export class GameUI {
     body.querySelectorAll('.menu-tile').forEach((btn) => {
       btn.addEventListener('click', () => {
         const a = btn.dataset.act;
-        if (a === 'sound') { this.audio?.toggleMute?.(); this._renderMenuDrawer(); return; }
+        if (a === 'sound') { this.audio?.toggleMute?.(); this._syncSoundBtn(); this._renderMenuDrawer(); return; }
         if (a === 'sit') { this.cb.onToggleSit?.(); this.closeModal(); return; }
         if (a === 'reset') { this.openModal('reset_confirm'); return; }
         this.openModal(a);
@@ -1097,7 +1227,15 @@ export class GameUI {
       </div>
     `;
 
+    const npc = this.activeModalPayload?.npc;
+    const talkHtml = npc?.talkScene ? `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+        <span style="font-size:13px;font-weight:900;color:#1472b8;">${esc(npc.name)}</span>
+        <button id="sq-talk-npc-btn" class="btn-secondary" style="min-height:32px;padding:3px 10px;font-size:12px;" type="button">傾偈劇情</button>
+      </div>` : '';
+
     const body = this._wrapModal(SVG_ICONS.questScroll, '委託板與地域支線', `
+      ${talkHtml}
       <div class="album-tabs">
         <button class="album-tab ${tab === 'board' ? 'active' : ''}" data-sqtab="board" type="button">委託板 (${bDone}/${bMax})</button>
         <button class="album-tab ${tab === 'regional' ? 'active' : ''}" data-sqtab="regional" type="button">地域支線 (${doneCount}/${SIDE_QUESTS.length})</button>
@@ -1105,6 +1243,8 @@ export class GameUI {
       </div>
       ${tab === 'board' ? boardHtml : tab === 'regional' ? regionalHtml : mainHtml}
     `);
+
+    body.querySelector('#sq-talk-npc-btn')?.addEventListener('click', () => this.cb.onTalkToNpcStory?.(npc.id));
 
     body.querySelectorAll('[data-sqtab]').forEach((btn) => {
       btn.addEventListener('click', () => { this.sideModalTab = btn.dataset.sqtab; this._renderSideQuestsModal(); });
@@ -1241,7 +1381,7 @@ export class GameUI {
       <div class="album-tabs">
         <button class="album-tab ${tab === 'equip' ? 'active' : ''}" data-btab="equip" type="button">裝備背囊</button>
         <button class="album-tab ${tab === 'items' ? 'active' : ''}" data-btab="items" type="button">道具材料</button>
-        <button class="album-tab ${tab === 'skins' ? 'active' : ''}" data-btab="skins" type="button">換裝皮膚</button>
+        <button class="album-tab ${tab === 'skins' ? 'active' : ''}" data-btab="skins" type="button">專屬時裝</button>
       </div>
       ${contentHtml}
     `);
@@ -1280,64 +1420,53 @@ export class GameUI {
     const clsId = s?.classId || 'maid';
     const clsName = CLASSES[clsId]?.name || '冒險者';
     const owned = new Set(s?.skins?.owned || []);
-    if (s?.awakened) {
-      for (const sid of getSeraphimSetIds(clsId)) owned.add(sid);
-    }
-    const equipped = normalizeEquippedCosmetics(clsId, s?.skins?.equipped);
-    const activeCos = normalizeEquippedCosmetics(clsId, this.wardrobePreview || equipped);
-    const isPreviewingDiff = COSMETIC_SLOTS.some((sl) => activeCos[sl] !== equipped[sl]);
-    const slot = COSMETIC_SLOTS.includes(this.wardrobeSlot) ? this.wardrobeSlot : 'outfit';
-    const items = getClassSlotItems(clsId, slot);
-    const combinedBonus = formatBonusLabel(getCosmeticBonuses(clsId, activeCos));
+    if (s?.awakened) owned.add(getSeraphimOutfitId(clsId));
+
+    const equippedId = normalizeEquippedOutfit(clsId, s?.skins?.equipped);
+    const activeId = normalizeEquippedOutfit(clsId, this.wardrobePreviewOutfitId || equippedId);
+    const activeOutfit = getOutfitItem(clsId, activeId);
+    const isPreviewingDiff = activeId !== equippedId;
+    const outfits = getClassOutfits(clsId);
+    const bonusText = formatBonusLabel(getOutfitBonuses(clsId, activeId));
     const gold = Math.floor(s?.gold || 0);
 
     return `
       <div class="wardrobe-stage">
-        <div class="wardrobe-canvas-wrap" id="wardrobe-stage-tap" title="點擊試揮武器">
+        <div class="wardrobe-canvas-wrap" id="wardrobe-stage-tap" title="點擊預覽彈跳動畫">
           <canvas id="wardrobe-preview-canvas" width="240" height="294"></canvas>
-          <span class="wardrobe-tap-hint">點擊揮擊預覽</span>
+          <span class="wardrobe-tap-hint">點擊試跳預覽</span>
         </div>
         <div class="wardrobe-info">
-          <div class="wardrobe-heading">${esc(clsName)}專屬衣櫃</div>
-          <div class="wardrobe-slot-pills">
-            ${COSMETIC_SLOTS.map((sl) => {
-              const cur = getCosmeticItem(clsId, sl, activeCos[sl]);
-              return `
-                <button class="wardrobe-slot-pill ${slot === sl ? 'active' : ''}" data-wslot="${sl}" type="button">
-                  <span class="slot-badge">${SLOT_META[sl].short}</span>
-                  <span class="slot-val">${esc(cur.name)}</span>
-                </button>`;
-            }).join('')}
+          <div class="wardrobe-heading">${esc(clsName)}・專屬水彩時裝</div>
+          <div class="wardrobe-outfit-badge">
+            <span class="wardrobe-tier-pill">${esc(activeOutfit.tier)}</span>
+            <span class="wardrobe-outfit-name">${esc(activeOutfit.name)}</span>
+            ${isPreviewingDiff ? '<span class="wardrobe-preview-tag">試穿中</span>' : ''}
           </div>
-          <div class="wardrobe-bonus-line">${isPreviewingDiff ? '預覽加成：' : '套裝加成：'}${esc(combinedBonus)}</div>
+          <div style="font-size:12px;color:var(--text-sub);line-height:1.35;">${esc(activeOutfit.desc)}</div>
+          <div class="wardrobe-bonus-line">${isPreviewingDiff ? '預覽加成：' : '當前加成：'}${esc(bonusText)}</div>
           <div class="wardrobe-gold-row">
             <span>金幣：${gold.toLocaleString()}</span>
             ${isPreviewingDiff ? `<button id="wardrobe-reset-preview" class="btn-secondary" style="min-height:28px;padding:2px 8px;font-size:11.5px;" type="button">還原穿戴</button>` : ''}
           </div>
         </div>
       </div>
-      <div class="wardrobe-subtabs">
-        ${COSMETIC_SLOTS.map((sl) => `
-          <button class="wardrobe-subtab ${slot === sl ? 'active' : ''}" data-wslot="${sl}" type="button">${SLOT_META[sl].label}</button>
-        `).join('')}
-      </div>
       <div class="skin-grid">
-        ${items.map((it) => {
+        ${outfits.map((it) => {
           const isOwned = owned.has(it.id) || it.price === 0;
-          const isEq = equipped[slot] === it.id;
-          const isPrev = activeCos[slot] === it.id && !isEq;
+          const isEq = equippedId === it.id;
+          const isPrev = activeId === it.id && !isEq;
           const btnTxt = isEq ? '已穿戴' : isOwned ? '穿戴' : `${it.price.toLocaleString()} 金`;
-          const artSrc = it.previewPath || it.assetPath || this.classFullSprites[clsId] || this.portraits[clsId];
+          const artSrc = it.assetPath || this.classFullSprites[clsId] || this.portraits[clsId];
           return `
-            <div class="skin-card ${isEq ? 'equipped' : ''} ${isPrev ? 'previewing' : ''}" data-preview-slot="${slot}" data-preview-id="${it.id}">
-              <div class="skin-art-box">
+            <div class="skin-card ${isEq ? 'equipped' : ''} ${isPrev ? 'previewing' : ''}" data-preview-outfit="${esc(it.id)}">
+              <div class="skin-art-box outfit-tall">
                 <img src="${artSrc}" alt="${esc(it.name)}" />
                 <span class="skin-tier-badge">${esc(it.tier)}</span>
               </div>
               <div class="skin-name">${esc(it.name)}</div>
-              <div class="skin-desc">${esc(it.desc)}</div>
               <div class="skin-bonus">${esc(it.bonusLabel)}</div>
-              <button class="${isEq ? 'btn-secondary' : 'btn-primary'}" style="width:100%;min-height:36px;padding:3px 6px;font-size:12.5px;margin-top:auto;" data-buy-slot="${slot}" data-buy-id="${it.id}" ${isEq ? 'disabled' : ''} type="button">${btnTxt}</button>
+              <button class="${isEq ? 'btn-secondary' : 'btn-primary'}" style="width:100%;min-height:36px;padding:3px 6px;font-size:12.5px;margin-top:auto;" data-buy-outfit="${esc(it.id)}" ${isEq ? 'disabled' : ''} type="button">${btnTxt}</button>
             </div>`;
         }).join('')}
       </div>
@@ -1356,8 +1485,8 @@ export class GameUI {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       this.wardrobeTime += dt;
-      if (this.wardrobeAttackAnim > 0) {
-        this.wardrobeAttackAnim = Math.max(0, this.wardrobeAttackAnim - dt);
+      if (this.wardrobeHopAnim > 0) {
+        this.wardrobeHopAnim = Math.max(0, this.wardrobeHopAnim - dt);
       }
 
       const ctx = cvs.getContext('2d');
@@ -1367,26 +1496,32 @@ export class GameUI {
 
       const s = this.lastSave;
       const clsId = s?.classId || 'maid';
-      const equipped = normalizeEquippedCosmetics(clsId, s?.skins?.equipped);
-      const previewCos = normalizeEquippedCosmetics(clsId, this.wardrobePreview || equipped);
+      const equippedId = normalizeEquippedOutfit(clsId, s?.skins?.equipped);
+      const previewId = normalizeEquippedOutfit(clsId, this.wardrobePreviewOutfitId || equippedId);
+
+      const hopT = this.wardrobeHopAnim > 0 ? this.wardrobeHopAnim / 0.35 : 0;
+      const hopY = Math.sin(hopT * Math.PI) * 18;
+      const squashX = 1 + Math.sin(hopT * Math.PI * 2) * 0.05;
+      const squashY = 1 - Math.sin(hopT * Math.PI * 2) * 0.05;
 
       // 腳底淡雅柔影
       ctx.fillStyle = 'rgba(130, 112, 86, 0.22)';
       ctx.beginPath();
-      ctx.ellipse(w / 2, h - 22, 46, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(w / 2, h - 22, 46 * (1 - hopY * 0.012), 12 * (1 - hopY * 0.012), 0, 0, Math.PI * 2);
       ctx.fill();
 
-      const bob = Math.sin(this.wardrobeTime * 3.0) * 3.5;
-      drawCharacterPaperDoll(ctx, {
+      const bob = Math.sin(this.wardrobeTime * 3.0) * 3.2;
+      drawCharacterOutfit(ctx, {
         classId: clsId,
-        cosmetics: previewCos,
-        getCosmeticImg: getCosmeticImage,
+        outfitId: previewId,
+        getOutfitImg: getOutfitImage,
         fallbackImg: this.assets[CLASSES[clsId]?.spriteKey],
         x: w / 2,
-        y: h - 24 - bob,
+        y: h - 24 - bob - hopY,
         drawH: 224,
         facing: 1,
-        attackAnim: this.wardrobeAttackAnim,
+        squashX,
+        squashY,
         time: this.wardrobeTime,
       });
 
@@ -1401,47 +1536,32 @@ export class GameUI {
   }
 
   _bindWardrobeEvents(body) {
-    body.querySelectorAll('[data-wslot]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.audio?.playClick?.();
-        this.wardrobeSlot = btn.dataset.wslot;
-        this._rerenderWardrobeSurface();
-      });
-    });
-
     body.querySelector('#wardrobe-stage-tap')?.addEventListener('click', () => {
-      this.wardrobeAttackAnim = 0.28;
-      this.audio?.playAttack?.(this.lastSave?.classId || 'maid');
+      this.wardrobeHopAnim = 0.35;
+      this.audio?.playEmote?.();
     });
 
     body.querySelector('#wardrobe-reset-preview')?.addEventListener('click', () => {
       this.audio?.playClick?.();
-      this.wardrobePreview = null;
+      this.wardrobePreviewOutfitId = null;
       this._rerenderWardrobeSurface();
     });
 
-    body.querySelectorAll('[data-preview-id]').forEach((card) => {
+    body.querySelectorAll('[data-preview-outfit]').forEach((card) => {
       card.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
-        const sl = card.dataset.previewSlot;
-        const id = card.dataset.previewId;
-        const clsId = this.lastSave?.classId || 'maid';
-        const base = normalizeEquippedCosmetics(clsId, this.wardrobePreview || this.lastSave?.skins?.equipped);
-        base[sl] = id;
-        this.wardrobePreview = base;
-        this.wardrobeAttackAnim = 0.22;
+        this.wardrobePreviewOutfitId = card.dataset.previewOutfit;
+        this.wardrobeHopAnim = 0.35;
         this.audio?.playClick?.();
         this._rerenderWardrobeSurface();
       });
     });
 
-    body.querySelectorAll('[data-buy-id]').forEach((btn) => {
+    body.querySelectorAll('[data-buy-outfit]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const sl = btn.dataset.buySlot;
-        const id = btn.dataset.buyId;
-        this.wardrobePreview = null;
-        this.cb.onBuyOrEquipCosmetic?.(sl, id);
+        this.wardrobePreviewOutfitId = null;
+        this.cb.onBuyOrEquipOutfit?.(btn.dataset.buyOutfit);
       });
     });
 
@@ -1452,7 +1572,7 @@ export class GameUI {
 
   _renderWardrobeModal() {
     const clsName = CLASSES[this.lastSave?.classId || 'maid']?.name || '冒險者';
-    const body = this._wrapModal(SVG_ICONS.wardrobe, `${clsName}專屬衣櫃`, this._buildWardrobeHtml());
+    const body = this._wrapModal(SVG_ICONS.wardrobe, `${clsName}專屬時裝衣櫃`, this._buildWardrobeHtml());
     this._bindWardrobeEvents(body);
   }
 
@@ -1539,10 +1659,8 @@ export class GameUI {
     const s = this.lastSave;
     const clsId = s?.classId || 'maid';
     const stock = getItemShopStock(npc?.mapId || this.lastHud?.mapId || 'angel_city', clsId);
-    const ownedCos = new Set(s?.skins?.owned || []);
-    if (s?.awakened) {
-      for (const sid of getSeraphimSetIds(clsId)) ownedCos.add(sid);
-    }
+    const ownedOutfits = new Set(s?.skins?.owned || []);
+    if (s?.awakened) ownedOutfits.add(getSeraphimOutfitId(clsId));
 
     const body = this._wrapModal(SVG_ICONS.shopItem, npc?.name || '村落道具商', `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;">
@@ -1551,10 +1669,10 @@ export class GameUI {
       </div>
       <div class="shop-grid">
         ${stock.map((it) => {
-          const isCos = it.kind === 'cosmetic';
-          const alreadyOwned = isCos && ownedCos.has(it.cosmeticId);
-          const iconHtml = isCos && it.previewPath
-            ? `<img class="shop-cosmetic-img" src="${it.previewPath}" alt="${esc(it.name)}" />`
+          const isOutfit = it.kind === 'outfit';
+          const alreadyOwned = isOutfit && ownedOutfits.has(it.outfitId);
+          const iconHtml = isOutfit && it.previewPath
+            ? `<img class="shop-outfit-img" src="${it.previewPath}" alt="${esc(it.name)}" />`
             : (ITEM_ICONS[it.iconKey] || ITEM_ICONS.item_redpot);
           return `
             <div class="shop-row">
@@ -1588,7 +1706,7 @@ export class GameUI {
 
     const body = this._wrapModal(SVG_ICONS.forge, '鐵匠阿福・+1~+10 衝裝爐', `
       <div class="forge-stage">
-        <img src="${this.portraits[s?.classId || 'maid']}" style="width:72px;height:72px;border-radius:50%;border:2.5px solid #cfa24f;" alt="weapon preview" />
+        <img src="${renderOutfitPortraitDataUrl(s?.classId || 'maid', s?.skins?.equipped, this.assets[cls.spriteKey], getOutfitImage) || this.portraits[s?.classId || 'maid']}" style="width:72px;height:72px;border-radius:50%;border:2.5px solid #cfa24f;object-fit:cover;" alt="weapon preview" />
         <div class="forge-lv-big">+${enh}</div>
         <div style="font-size:15px;font-weight:900;color:#2a2135;">${esc(wpn?.name || cls.weaponName)}</div>
         <div class="milestone-row">
@@ -1816,7 +1934,7 @@ export class GameUI {
       <div style="padding:12px;border-radius:12px;background:var(--bg-card);border:1.5px solid var(--gold);margin-bottom:12px;">
         <div style="font-size:15px;font-weight:900;color:#9c6309;">目前房號：${esc(roomCode)}</div>
         <div style="font-size:13.5px;color:#1472b8;font-weight:700;margin-top:4px;">連線引擎：${mode === 'firebase' ? 'Firebase 即時連線' : '本地多開測試模式（開雙分頁即可測試）'}</div>
-        <div style="font-size:13.5px;color:#5c506b;margin-top:4px;">房間人數：${count} 人（跨地圖玩家於【世界地圖】可見，且同步換裝皮膚）</div>
+        <div style="font-size:13.5px;color:#5c506b;margin-top:4px;">房間人數：${count} 人（跨地圖玩家於【世界地圖】可見，且同步水彩時裝）</div>
       </div>
       <div style="display:flex;gap:8px;margin-bottom:10px;">
         <input id="net-room-input" class="text-input" value="${esc(roomCode)}" maxlength="12" />
@@ -1831,6 +1949,7 @@ export class GameUI {
     });
     body.querySelector('#net-copy-btn').addEventListener('click', () => {
       navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+      this.showActionToast(`已複製房間邀請連結：${roomCode}`, 'safe');
       this.addChatMessage('system', '系統', `已複製房間邀請連結：${roomCode}`);
       this.closeModal();
     });

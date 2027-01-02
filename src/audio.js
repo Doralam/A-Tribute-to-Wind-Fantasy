@@ -84,6 +84,19 @@ export class AudioEngine {
     } catch {
       this.muted = false;
     }
+    this._onVisibilityChange = () => {
+      if (!this.ctx) return;
+      if (document.hidden) {
+        if (this.ctx.state === 'running') {
+          this.ctx.suspend().catch(() => {});
+        }
+      } else if (!this.muted && this.bgmUnlocked && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._onVisibilityChange);
+    }
   }
 
   _ensureBus() {
@@ -175,7 +188,7 @@ export class AudioEngine {
     if (this.filter) this.filter.frequency.value = cfg.cutoff;
 
     this.bgmTimer = setInterval(() => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      if ((typeof document !== 'undefined' && document.hidden) || this.muted || !this.ctx || this.ctx.state !== 'running') return;
       const idx = this.bgmStep;
       const lead = cfg.lead[idx % cfg.lead.length];
       const arp = cfg.arp[idx % cfg.arp.length];

@@ -6,7 +6,7 @@
  * 英雄碑實圖渲染、NPC 距離裁剪、小翼純白波利寵物、Boss 50% 誓言庇護與慢動作擊破。
  */
 
-import { CLASSES, MOBS, MAPS, MAP_ORDER, getCosmeticImage, preloadCosmeticPaths } from './assetManifest.js';
+import { CLASSES, MOBS, MAPS, MAP_ORDER, getOutfitImage, preloadOutfitPaths } from './assetManifest.js';
 import { STORY_NPCS, NPC_ORDER } from './story.js';
 import {
   MAX_LEVEL,
@@ -18,11 +18,11 @@ import {
 } from './progression.js';
 import { getVillage, getMapVillageNpcs, isPointInVillageSafe } from './villages.js';
 import {
-  getDefaultCosmetics,
-  getClassCosmeticPaths,
-  getCosmeticItem,
-  normalizeEquippedCosmetics,
-  drawCharacterPaperDoll,
+  getDefaultOutfitId,
+  getClassOutfitPaths,
+  getOutfitItem,
+  normalizeEquippedOutfit,
+  drawCharacterOutfit,
 } from './skins.js';
 
 export const WORLD_W = 2048;
@@ -127,7 +127,7 @@ export class GameEngine {
       name: '天使旅人',
       title: '見習女僕',
       classId: 'maid',
-      cosmetics: getDefaultCosmetics('maid'),
+      outfitId: getDefaultOutfitId('maid'),
       lv: 1,
       exp: 0,
       expMax: calcExpNeeded(1),
@@ -172,6 +172,12 @@ export class GameEngine {
     this.saveRef = null;
     this.pathQueue = [];
     this.pathOnArrive = null;
+    this.pendingArriveCallback = null;
+    this.wasInSafeZone = true;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.dustPuffs = [];
+    this.dustAccum = 0;
 
     this.npcBubbles = {
       lilith: { text: STORY_NPCS.lilith.idleBubbles[0], timer: 4.5, idx: 0, nextIn: 6 },
@@ -228,8 +234,10 @@ export class GameEngine {
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
 
+    this._onBlur = () => this.clearInputs();
+
     this._onKeyDown = (e) => {
-      if (!this.inGame || this.dialogueActive) return;
+      if (!this.inGame || this.dialogueActive || this.cb.isUiBlocking?.()) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) {
         if (e.key === 'Escape') document.activeElement.blur();
@@ -254,7 +262,7 @@ export class GameEngine {
     this._onKeyUp = (e) => this.keys.delete(e.key.toLowerCase());
 
     this._onPointerDown = (e) => {
-      if (!this.inGame || this.dialogueActive) return;
+      if (!this.inGame || this.dialogueActive || this.cb.isUiBlocking?.()) return;
       if (e.button !== undefined && e.button !== 0) return;
       this.audio?.unlock?.();
       this.dragState = {
@@ -322,6 +330,7 @@ export class GameEngine {
 
     this._onContextMenu = (e) => e.preventDefault();
 
+    window.addEventListener('blur', this._onBlur);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
@@ -331,10 +340,23 @@ export class GameEngine {
     this.canvas.addEventListener('contextmenu', this._onContextMenu);
   }
 
+  clearInputs() {
+    this.keys.clear();
+    const ds = this.dragState;
+    if (ds) {
+      ds.active = false;
+      ds.pointerId = null;
+      ds.dx = 0;
+      ds.dy = 0;
+      ds.moved = false;
+    }
+  }
+
   destroy() {
     this.running = false;
     if (this.rafId) cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('blur', this._onBlur);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     this.canvas.removeEventListener('pointerdown', this._onPointerDown);
@@ -390,14 +412,7 @@ export class GameEngine {
 
   setDialogueActive(flag) {
     this.dialogueActive = Boolean(flag);
-    if (flag) {
-      this.keys.clear();
-      this.dragState.active = false;
-      this.dragState.pointerId = null;
-      this.dragState.moved = false;
-      this.dragState.dx = 0;
-      this.dragState.dy = 0;
-    }
+    if (flag) this.clearInputs();
   }
 
   bindSaveData(save) {
@@ -405,8 +420,8 @@ export class GameEngine {
     this.player.id = save.playerId || this.player.id;
     this.player.name = save.name || '天使旅人';
     this.player.classId = CLASSES[save.classId] ? save.classId : 'maid';
-    this.player.cosmetics = normalizeEquippedCosmetics(this.player.classId, save.skins?.equipped);
-    preloadCosmeticPaths(getClassCosmeticPaths(this.player.classId));
+    this.player.outfitId = normalizeEquippedOutfit(this.player.classId, save.skins?.equipped);
+    preloadOutfitPaths(getClassOutfitPaths(this.player.classId));
     this.player.lv = Math.max(1, Math.min(MAX_LEVEL, save.lv || 1));
     this.player.exp = save.exp || 0;
     this.player.enhance = clamp(save.enhance ?? 0, 0, 10);
@@ -438,6 +453,10 @@ export class GameEngine {
     this.audio?.setBgmBiome?.(def.bgm || startMap);
 
     this.inGame = true;
+    this.wasInSafeZone = isSafeLocation(startMap, this.player.x, this.player.y);
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.dustPuffs = [];
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
     this._clampCamera();
@@ -448,7 +467,7 @@ export class GameEngine {
 
   syncFromSave(fullHeal = false) {
     if (!this.saveRef) return;
-    this.player.cosmetics = normalizeEquippedCosmetics(this.player.classId, this.saveRef.skins?.equipped);
+    this.player.outfitId = normalizeEquippedOutfit(this.player.classId, this.saveRef.skins?.equipped);
     this.player.enhance = clamp(this.saveRef.enhance ?? 0, 0, 10);
     this.player.awakened = Boolean(this.saveRef.awakened);
     this.player.equipped = this.saveRef.equipped;
@@ -486,7 +505,7 @@ export class GameEngine {
       id: p.id,
       name: p.name,
       classId: p.classId,
-      cosmetics: normalizeEquippedCosmetics(p.classId, p.cosmetics),
+      outfitId: normalizeEquippedOutfit(p.classId, p.outfitId),
       mapId: this.towerState?.active ? 'trial_tower' : this.currentMapId,
       lv: p.lv,
       enhance: p.enhance,
@@ -577,7 +596,8 @@ export class GameEngine {
       name: p.name,
       title: p.title,
       classId: p.classId,
-      cosmetics: normalizeEquippedCosmetics(p.classId, p.cosmetics),
+      outfitId: normalizeEquippedOutfit(p.classId, p.outfitId),
+      comboCount: this.comboCount,
       lv: p.lv,
       exp: Math.floor(p.exp),
       expMax: p.expMax,
@@ -801,6 +821,9 @@ export class GameEngine {
     this._clampCamera();
     this.pathQueue = opts?.preservePath ? this.pathQueue : [];
     this.pathOnArrive = opts?.preservePath ? this.pathOnArrive : null;
+    this.pendingArriveCallback = typeof opts?.onCommitted === 'function' ? opts.onCommitted : null;
+    this.dustPuffs = [];
+    this.wasInSafeZone = !opts?.isTower && isSafeLocation(mapId, c.x, c.y);
 
     if (opts?.isTower) {
       this._spawnTowerEntities(opts.floorDef);
@@ -1075,8 +1098,7 @@ export class GameEngine {
     if (mapId !== this.currentMapId) {
       this.pathQueue = [];
       this.pathOnArrive = null;
-      this.switchMap(mapId, { x, y });
-      if (onArrive) setTimeout(onArrive, 450);
+      this.switchMap(mapId, { x, y }, { onCommitted: onArrive });
       return;
     }
     const pts = this._buildWaypoints(this.player.x, this.player.y, x, y);
@@ -1265,8 +1287,10 @@ export class GameEngine {
     this.audio?.unlock?.();
     this.audio?.playClick?.();
     this.pendingSkillIdx = null;
+    this.pathOnArrive = null;
     if (this.player.action === 'sit') {
       this.player.action = 'idle';
+      this._spawnFloatingText(this.player.x, this.player.y - 90, '起身行動', '#c9e8ff', 0.88);
     } else {
       this.autoBot = false;
       this.pathQueue = [];
@@ -1274,6 +1298,7 @@ export class GameEngine {
       this.player.action = 'sit';
       this.player.targetX = this.player.x;
       this.player.targetY = this.player.y;
+      this._spawnFloatingText(this.player.x, this.player.y - 90, '坐下回魔中…', '#7ee0ff', 0.94);
     }
     this.cb.onHudUpdate?.(this.getHudSnapshot());
   }
@@ -1519,7 +1544,7 @@ export class GameEngine {
     if (this.player.action === 'sit') this.player.action = 'idle';
 
     this.audio?.playAttack?.(this.player.classId);
-    const wpnCol = getCosmeticItem(this.player.classId, 'weapon', this.player.cosmetics?.weapon)?.vfxColor;
+    const wpnCol = getOutfitItem(this.player.classId, this.player.outfitId)?.vfxColor;
     if (this.player.classId === 'mage') {
       this._spawnProjectile({ kind: 'star_missile', x: this.player.x + this.player.facing * 20, y: this.player.y - 44, tx: target.x, ty: target.y - 26, speed: 580, color: wpnCol || '#8ef0ff', radius: 9 });
       this._spawnVfx('magic_star', target.x, target.y - 24, wpnCol || '#c4f7ff', 48, this.player.facing);
@@ -1554,6 +1579,8 @@ export class GameEngine {
     const isCrit = p.perfectDodgeTimer > 0 || Math.random() < Math.min(0.95, p.crit + bonusCrit);
     const variance = 0.9 + Math.random() * 0.2;
     const raw = Math.max(4, Math.round(effAtk * dmgMult * variance * oathMul * blessingMul * suppressMul * (isCrit ? 1.85 : 1.0) * (perfectMul > 1 ? 1.25 : 1.0)));
+    this.comboCount = Math.min(999, this.comboCount + 1);
+    this.comboTimer = 3.6;
 
     enemy.hurtFlash = 0.2;
     if (enemy.id !== 'boss_angel_king') {
@@ -1923,14 +1950,25 @@ export class GameEngine {
     if (this.towerState?.active) return;
     if (this.mobs.some((m) => m.isChest && m.alive)) return;
     const def = MAPS[this.currentMapId];
-    const xBase = def.safeLeftX ? 1560 + Math.random() * 340 : 420 + Math.random() * 1160;
-    const yBase = 360 + Math.random() * 480;
-    let pos = this.constrainPosition(xBase, yBase);
-    if (this.currentMapId === 'angel_city') {
-      const band = getBrookBand(pos.x);
-      if (band && Math.abs(pos.y - band.center) < band.halfW + 20) {
-        pos = this.constrainPosition(pos.x, 850);
+    let pos = null;
+    for (let tries = 0; tries < 12; tries++) {
+      const xBase = def.safeLeftX ? 1560 + Math.random() * 340 : 420 + Math.random() * 1200;
+      const yBase = 340 + Math.random() * 520;
+      let cand = this.constrainPosition(xBase, yBase);
+      if (this.currentMapId === 'angel_city') {
+        const band = getBrookBand(cand.x);
+        if (band && Math.abs(cand.y - band.center) < band.halfW + 20) {
+          cand = this.constrainPosition(cand.x, 850);
+        }
       }
+      if (!isSafeLocation(this.currentMapId, cand.x, cand.y)) {
+        pos = cand;
+        break;
+      }
+    }
+    if (!pos) {
+      const sp = def.mobSpawns?.[0] || { x: 1550, y: 830 };
+      pos = this.constrainPosition(sp.x, sp.y);
     }
     this.mobs.push({
       id: `chest_${this.nextMobUid++}`,
@@ -1969,7 +2007,8 @@ export class GameEngine {
 
   applyBossUpdate(state) {
     if (!state) return;
-    const wasDead = !this.bossShared.alive;
+    const wasAlive = this.bossShared.alive;
+    const wasDead = !wasAlive;
     this.bossShared.alive = Boolean(state.alive);
     this.bossShared.hp = Math.max(0, state.hp ?? MOBS.angel_king.maxHp);
     this.bossShared.maxHp = state.maxHp || MOBS.angel_king.maxHp;
@@ -1983,6 +2022,9 @@ export class GameEngine {
       this.boss.hp = this.bossShared.hp;
       this.boss.maxHp = this.bossShared.maxHp;
     }
+    if (wasAlive && !this.bossShared.alive && this.bossShared.contributed) {
+      this._handleBossDefeat();
+    }
   }
 
   applyRemotePlayers(playersObj) {
@@ -1993,7 +2035,7 @@ export class GameEngine {
       seen.add(id);
       const ex = this.remotePlayers.get(id);
       const rCls = st.classId || ex?.classId || 'maid';
-      const rCos = normalizeEquippedCosmetics(rCls, st.cosmetics || ex?.cosmetics);
+      const rOutfit = normalizeEquippedOutfit(rCls, st.outfitId || st.cosmetics || ex?.outfitId);
       if (ex) {
         ex.targetX = st.x ?? ex.targetX;
         ex.targetY = st.y ?? ex.targetY;
@@ -2002,18 +2044,18 @@ export class GameEngine {
         ex.lv = st.lv || ex.lv;
         ex.enhance = st.enhance ?? ex.enhance;
         ex.awakened = Boolean(st.awakened);
-        ex.cosmetics = rCos;
+        ex.outfitId = rOutfit;
         ex.mapId = st.mapId || 'angel_city';
         ex.chatText = st.chatText || '';
         ex.emoteIcon = st.emoteIcon || '';
         ex.classId = rCls;
         ex.name = st.name || ex.name;
       } else {
-        preloadCosmeticPaths(getClassCosmeticPaths(rCls));
+        preloadOutfitPaths(getClassOutfitPaths(rCls));
         this.remotePlayers.set(id, {
           ...st,
           classId: rCls,
-          cosmetics: rCos,
+          outfitId: rOutfit,
           mapId: st.mapId || 'angel_city',
           targetX: st.x ?? PLAYER_SPAWN.x,
           targetY: st.y ?? PLAYER_SPAWN.y,
@@ -2071,7 +2113,14 @@ export class GameEngine {
       }
     } else if (this.transitionPhase === 'in') {
       this.transitionAlpha = Math.max(0, this.transitionAlpha - rawDt * 3.4);
-      if (this.transitionAlpha <= 0) this.transitionPhase = 'none';
+      if (this.transitionAlpha <= 0) {
+        this.transitionPhase = 'none';
+        if (this.pendingArriveCallback) {
+          const cb = this.pendingArriveCallback;
+          this.pendingArriveCallback = null;
+          cb();
+        }
+      }
     }
 
     if (!this.inGame) return;
@@ -2102,8 +2151,21 @@ export class GameEngine {
       }
     }
 
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - rawDt);
+      if (this.comboTimer <= 0) this.comboCount = 0;
+    }
+
+    // 進出村落安全區提醒
+    const nowInSafe = !this.towerState?.active && isSafeLocation(this.currentMapId, p.x, p.y);
+    if (nowInSafe && !this.wasInSafeZone && this.transitionPhase === 'none') {
+      const vName = getVillage(this.currentMapId)?.name || '安全區';
+      this.cb.onSafeZoneEnter?.(vName);
+    }
+    this.wasInSafeZone = nowInSafe;
+
     // 安全區每秒回血 8% HP / 10% MP；坐下額外加速
-    if (!this.towerState?.active && isSafeLocation(this.currentMapId, p.x, p.y)) {
+    if (nowInSafe) {
       this.safeRegenAccum += dt;
       if (this.safeRegenAccum >= 1.0) {
         this.safeRegenAccum -= 1.0;
@@ -2132,6 +2194,7 @@ export class GameEngine {
     this._updateDrops(dt);
     this._updateRemotePlayers(dt);
     this._updateEffects(dt);
+    this._updateDustPuffs(dt);
 
     // 彩虹寶箱波利每 60s 刷新
     if (!this.towerState?.active) {
@@ -2409,6 +2472,17 @@ export class GameEngine {
           const next = this.constrainPosition(m.x + Math.cos(ang) * 120 * dt, m.y + Math.sin(ang) * 120 * dt, m.x, m.y);
           m.x = next.x;
           m.y = next.y;
+          if (this.currentMapId === 'angel_city' && m.x < 1340) m.x = 1340;
+          if (village?.safeType === 'circle' && village.safeZone?.cx) {
+            const dxv = m.x - village.safeZone.cx;
+            const dyv = m.y - village.safeZone.cy;
+            const dv = Math.hypot(dxv, dyv);
+            const minR = village.safeZone.r + 18;
+            if (dv < minR && dv > 0.01) {
+              m.x = village.safeZone.cx + (dxv / dv) * minR;
+              m.y = village.safeZone.cy + (dyv / dv) * minR;
+            }
+          }
           m.facing = Math.cos(ang) >= 0 ? 1 : -1;
         }
         continue;
@@ -2789,6 +2863,109 @@ export class GameEngine {
     }
   }
 
+  _updateDustPuffs(dt) {
+    const p = this.player;
+    if (!this.dialogueActive && p.action === 'walk') {
+      this.dustAccum += dt;
+      if (this.dustAccum >= 0.16 && this.dustPuffs.length < 24) {
+        this.dustAccum = 0;
+        this.dustPuffs.push({
+          x: p.x + (Math.random() - 0.5) * 14,
+          y: p.y - 2 + (Math.random() - 0.5) * 4,
+          r: 4 + Math.random() * 3.5,
+          vx: -p.facing * (12 + Math.random() * 14),
+          vy: -(10 + Math.random() * 12),
+          age: 0,
+          life: 0.42 + Math.random() * 0.18,
+        });
+      }
+    } else {
+      this.dustAccum = 0.08;
+    }
+    for (let i = this.dustPuffs.length - 1; i >= 0; i--) {
+      const dp = this.dustPuffs[i];
+      dp.age += dt;
+      dp.x += dp.vx * dt;
+      dp.y += dp.vy * dt;
+      if (dp.age >= dp.life) this.dustPuffs.splice(i, 1);
+    }
+  }
+
+  _renderDustPuffs(ctx) {
+    for (const dp of this.dustPuffs) {
+      const t = dp.age / dp.life;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, (1 - t) * 0.5);
+      ctx.fillStyle = '#fff9eb';
+      ctx.beginPath();
+      ctx.arc(dp.x, dp.y, dp.r * (0.75 + t * 0.85), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  _renderProximityHints(ctx) {
+    this._closestCue = null;
+    if (this.towerState?.active) return;
+    const p = this.player;
+    const pulse = 0.72 + Math.sin(this.time * 4.2) * 0.28;
+    const drawRing = (x, y, rx, ry) => {
+      ctx.save();
+      ctx.strokeStyle = `rgba(232, 184, 74, ${0.42 + pulse * 0.45})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx + pulse * 4, ry + pulse * 1.8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    let bestDist = Infinity;
+    const consider = (d, x, y, ry, text) => {
+      if (d < bestDist) {
+        bestDist = d;
+        this._closestCue = { x, y: y + ry + 18, text };
+      }
+    };
+
+    const npcs = [
+      ...(this.currentMapId === 'angel_city' ? NPC_ORDER.map((id) => STORY_NPCS[id]).filter(Boolean) : []),
+      ...getMapVillageNpcs(this.currentMapId),
+    ];
+    for (const npc of npcs) {
+      const d = dist(p.x, p.y, npc.x, npc.y);
+      if (d < 165) drawRing(npc.x, npc.y, 30, 11);
+      if (d < 132) consider(d, npc.x, npc.y, 11, '點擊互動');
+    }
+    if (this.currentMapId === 'angel_city') {
+      const dm = dist(p.x, p.y, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y);
+      if (dm < 160) drawRing(HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y + 2, 42, 15);
+      if (dm < 128) consider(dm, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y + 2, 15, '點擊查看');
+    }
+    for (const portal of MAPS[this.currentMapId]?.portals || []) {
+      const dp = dist(p.x, p.y, portal.x, portal.y);
+      if (dp < 150) drawRing(portal.x, portal.y, 48, 24);
+      if (dp < 118) consider(dp, portal.x, portal.y, 24, '進入傳送陣');
+    }
+  }
+
+  _renderClosestCuePill(ctx) {
+    const cue = this._closestCue;
+    if (!cue || this.towerState?.active) return;
+    ctx.save();
+    ctx.font = 'bold 11.5px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    const cw = Math.max(64, ctx.measureText(cue.text).width + 16);
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+    ctx.strokeStyle = '#cfa24f';
+    ctx.lineWidth = 1.5;
+    this._roundRect(ctx, cue.x - cw / 2, cue.y - 11, cw, 20, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#7d4d07';
+    ctx.fillText(cue.text, cue.x, cue.y + 3);
+    ctx.restore();
+  }
+
   _updateAmbient(dt) {
     for (const pt of this.ambientParticles) {
       pt.phase += dt * 1.8;
@@ -2839,9 +3016,18 @@ export class GameEngine {
       } else {
         b.nextIn -= dt;
         if (b.nextIn <= 0) {
-          b.idx = (b.idx + 1) % npc.idleBubbles.length;
-          b.text = npc.idleBubbles[b.idx];
-          b.timer = 4.4;
+          const crowded = activeNpcs.some((other) => (
+            other.id !== npc.id
+            && this.npcBubbles[other.id]?.timer > 0
+            && dist(npc.x, npc.y, other.x, other.y) < 280
+          ));
+          if (crowded) {
+            b.nextIn = 2.0 + Math.random() * 2.5;
+          } else {
+            b.idx = (b.idx + 1) % npc.idleBubbles.length;
+            b.text = npc.idleBubbles[b.idx];
+            b.timer = 4.2;
+          }
         }
       }
     }
@@ -3060,6 +3246,10 @@ export class GameEngine {
     // 4. 預警紅圈／十字雷射
     this._renderTelegraphs(ctx);
 
+    // 4b. 靠近互動金色柔光環與腳底微塵
+    this._renderProximityHints(ctx);
+    this._renderDustPuffs(ctx);
+
     // 5. 點擊光圈指示器
     if (this.clickRing) this._renderClickRing(ctx);
 
@@ -3111,6 +3301,9 @@ export class GameEngine {
     this._renderVfxList(ctx);
     this._renderHitParticles(ctx);
     this._renderAmbientParticles(ctx);
+
+    // 7b. 最接近互動目標浮動標籤（置於角色層上方絕不遮擋）
+    this._renderClosestCuePill(ctx);
 
     // 8. 傷害與提示浮字
     this._renderFloatingTexts(ctx);
@@ -3411,26 +3604,29 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // 浮動傳送名稱（半透明珍珠白＋香檳金邊＋深藍字，距離螢幕左右邊緣 >= 14px）
-    const labelStr = `» ${portal.label}`;
-    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
-    const lw = Math.max(110, ctx.measureText(labelStr).width + 24);
+    // 浮動傳送名稱：僅喺傳送陣進入畫面或附近時顯示，避免遠處遮蓋村落 NPC
     const halfViewW = (this.viewW / 2) / this.cameraZoom;
-    const padWorld = 14 / this.cameraZoom;
-    const minWorldX = this.camera.x - halfViewW + lw / 2 + padWorld;
-    const maxWorldX = this.camera.x + halfViewW - lw / 2 - padWorld;
-    const clampedWorldX = minWorldX <= maxWorldX ? clamp(portal.x, minWorldX, maxWorldX) : portal.x;
-    const lx = clampedWorldX - portal.x;
-    const ly = -56 + Math.sin(this.time * 3.2) * 5;
-    ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
-    ctx.strokeStyle = '#cfa24f';
-    ctx.lineWidth = 2;
-    this._roundRect(ctx, lx - lw / 2, ly - 15, lw, 28, 12);
-    ctx.fill();
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#146aa8';
-    ctx.fillText(labelStr, lx, ly + 4);
+    const halfViewH = (this.viewH / 2) / this.cameraZoom;
+    if (Math.abs(portal.x - this.camera.x) <= halfViewW + 90 && Math.abs(portal.y - this.camera.y) <= halfViewH + 90) {
+      const labelStr = `» ${portal.label}`;
+      ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
+      const lw = Math.max(110, ctx.measureText(labelStr).width + 24);
+      const padWorld = 14 / this.cameraZoom;
+      const minWorldX = this.camera.x - halfViewW + lw / 2 + padWorld;
+      const maxWorldX = this.camera.x + halfViewW - lw / 2 - padWorld;
+      const clampedWorldX = minWorldX <= maxWorldX ? clamp(portal.x, minWorldX, maxWorldX) : portal.x;
+      const lx = clampedWorldX - portal.x;
+      const ly = -56 + Math.sin(this.time * 3.2) * 5;
+      ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+      ctx.strokeStyle = '#cfa24f';
+      ctx.lineWidth = 2;
+      this._roundRect(ctx, lx - lw / 2, ly - 15, lw, 28, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#146aa8';
+      ctx.fillText(labelStr, lx, ly + 4);
+    }
     ctx.restore();
   }
 
@@ -3687,16 +3883,15 @@ export class GameEngine {
       }
     }
 
-    // 角色立繪（V3.1 三欄位粉彩水彩紙娃娃：頭飾／衣服／武器，零 hue-rotate）
-    const cosmetics = normalizeEquippedCosmetics(ch.classId, ch.cosmetics);
-    const hasHeadgear = !getCosmeticItem(ch.classId, 'head', cosmetics.head)?.isDefault;
+    // 角色立繪（V3.2 純全套粉彩水彩時裝，零 hue-rotate、零貼圖拼裝）
+    const outfitId = normalizeEquippedOutfit(ch.classId, ch.outfitId);
     const lungeX = isSelf && ch.attackAnim > 0 ? ch.attackDirX * Math.sin((ch.attackAnim / 0.28) * Math.PI) * 16 : 0;
     const lungeY = isSelf && ch.attackAnim > 0 ? ch.attackDirY * Math.sin((ch.attackAnim / 0.28) * Math.PI) * 8 : 0;
 
-    drawCharacterPaperDoll(ctx, {
+    drawCharacterOutfit(ctx, {
       classId: ch.classId,
-      cosmetics,
-      getCosmeticImg: getCosmeticImage,
+      outfitId,
+      getOutfitImg: getOutfitImage,
       fallbackImg: img,
       x: ch.x + lungeX,
       y: ch.y - bounce + lungeY,
@@ -3704,13 +3899,12 @@ export class GameEngine {
       facing: ch.facing >= 0 ? 1 : -1,
       squashX,
       squashY,
-      attackAnim: isSelf ? ch.attackAnim : 0,
       time: this.time,
       hurtFlash: isSelf ? ch.hurtFlash : 0,
     });
 
     // 頭頂名牌（半透明珍珠白＋香檳金邊＋深墨高對比文字）
-    const labelY = ch.y - drawH - (hasHeadgear ? 28 : 18);
+    const labelY = ch.y - drawH - 18;
     const enhTag = enhance > 0 ? ` +${enhance}` : '';
     const nameStr = `Lv.${ch.lv || 1} ${ch.name}${enhTag}`;
     ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
@@ -3825,7 +4019,6 @@ export class GameEngine {
       const ih = img.naturalHeight || img.height;
       const drawW = (iw / ih) * drawH;
       ctx.save();
-      if (npc.tintFilter) ctx.filter = npc.tintFilter;
       ctx.drawImage(img, npc.x - drawW / 2, npc.y - drawH, drawW, drawH);
       ctx.restore();
     }
@@ -3962,7 +4155,9 @@ export class GameEngine {
       const drawW = (iw / ih) * drawH;
       ctx.save();
       ctx.translate(mx, my - bounce);
-      ctx.scale(m.facing >= 0 ? -1 : 1, 1);
+      const hitSquashX = m.hurtFlash > 0 ? 1 + m.hurtFlash * 0.65 : 1;
+      const hitSquashY = m.hurtFlash > 0 ? 1 - m.hurtFlash * 0.55 : 1;
+      ctx.scale((m.facing >= 0 ? -1 : 1) * hitSquashX, hitSquashY);
       if (m.hurtFlash > 0) ctx.filter = 'brightness(2.2) contrast(1.1)';
       else if (m.isChest) ctx.filter = `hue-rotate(${Math.round((this.time * 160) % 360)}deg) saturate(1.4)`;
       ctx.drawImage(img, -drawW / 2, -drawH, drawW, drawH);
@@ -4103,15 +4298,18 @@ export class GameEngine {
     const minX = this.camera.x - halfViewW + w / 2 + 10;
     const maxX = this.camera.x + halfViewW - w / 2 - 10;
     const bx = clamp(x, Math.min(minX, maxX), Math.max(minX, maxX));
+    const halfViewH = (this.viewH / 2) / this.cameraZoom;
+    const minY = this.camera.y - halfViewH + 36;
+    const by = Math.max(minY, y);
     ctx.fillStyle = bg || 'rgba(255, 253, 248, 0.94)';
     ctx.strokeStyle = '#cfa24f';
     ctx.lineWidth = 1.8;
-    this._roundRect(ctx, bx - w / 2, y - 28, w, 31, 12);
+    this._roundRect(ctx, bx - w / 2, by - 28, w, 31, 12);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#2a2135';
     ctx.textAlign = 'center';
-    ctx.fillText(text, bx, y - 7, w - 18);
+    ctx.fillText(text, bx, by - 7, w - 18);
     ctx.restore();
   }
 

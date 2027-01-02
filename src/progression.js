@@ -12,15 +12,16 @@
  */
 
 import { CLASSES, CLASS_TIERS, MAP_ORDER, MAPS, MOBS } from './assetManifest.js';
-import { getDefaultCosmetics, getCosmeticBonuses, migrateLegacySkins } from './skins.js';
+import { getDefaultOutfitId, getOutfitBonuses, migrateSkinsToV32 } from './skins.js';
 
-export const SAVE_VERSION = 'v3.1_modular_skins';
+export const SAVE_VERSION = 'v3.2_outfit_polish';
 const COMPATIBLE_VERSIONS = new Set([
   'v2.0_6maps_reset',
   'v2.2_full_story_cg',
   'v2.3_sidequests_polish',
   'v3.0_villages_skins',
   'v3.1_modular_skins',
+  'v3.2_outfit_polish',
 ]);
 export const MAX_LEVEL = 60;
 export const BAG_LIMIT = 30;
@@ -224,7 +225,7 @@ export function calcPlayerStats(state) {
   const enhance = Math.max(0, Math.min(10, state.enhance || 0));
   const gear = calcGearTotals(state.equipped);
   const petBonus = getPetBonuses(state.pet);
-  const skinBonus = getCosmeticBonuses(state.classId || 'maid', state.skins?.equipped || state.cosmetics);
+  const skinBonus = getOutfitBonuses(state.classId || 'maid', state.skins?.equipped || state.outfitId);
   const tierIdx = getTierIndex(lv, Boolean(state.awakened));
 
   const tierAtkMul = tierIdx === 3 ? 1.28 : tierIdx === 2 ? 1.16 : tierIdx === 1 ? 1.08 : 1.0;
@@ -321,8 +322,8 @@ export function createFreshSave(name = '', classId = 'maid') {
     bluePotions: 20,
     petTreats: 2,
     skins: {
-      equipped: getDefaultCosmetics(safeClass),
-      owned: Object.values(getDefaultCosmetics(safeClass)),
+      equipped: getDefaultOutfitId(safeClass),
+      owned: [getDefaultOutfitId(safeClass)],
     },
     metNpcs: {},
     enhance: 0,
@@ -433,7 +434,7 @@ export function loadSave() {
     }
     const base = createFreshSave(parsed.name || '', parsed.classId || 'maid');
     const migrated = parsed.version !== SAVE_VERSION;
-    const safeSkins = migrateLegacySkins(parsed.classId || 'maid', parsed.skins, Boolean(parsed.awakened));
+    const safeSkins = migrateSkinsToV32(parsed.classId || 'maid', parsed.skins, Boolean(parsed.awakened));
     const merged = {
       ...base,
       ...parsed,

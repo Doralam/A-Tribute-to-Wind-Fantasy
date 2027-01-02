@@ -48,6 +48,7 @@ export class NetworkManager {
     this.disconnect();
     this.roomCode = roomCode || 'ANGEL-01';
     this.joinTs = Date.now();
+    this.lastSentState = initialState || null;
     window.addEventListener('beforeunload', this._onUnload);
 
     if (isFirebaseConfigured()) {
