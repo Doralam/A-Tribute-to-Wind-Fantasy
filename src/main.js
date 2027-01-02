@@ -14,7 +14,9 @@ import { GameEngine } from './engine.js';
 import { NetworkManager } from './network.js';
 import { GameUI } from './ui.js';
 import {
+  BAG_LIMIT,
   REQUIRED_SEALS,
+  RARITY_META,
   loadSave,
   persistSave,
   purgeAllSaveData,
@@ -45,6 +47,12 @@ import {
   recordBlessingTalk,
   calcFullQuestExp,
 } from './sideQuests.js';
+import { getSkinById } from './skins.js';
+import {
+  getVillageNpcById,
+  getEquipShopStock,
+  getItemShopStock,
+} from './villages.js';
 
 function getRoomFromUrl() {
   try {
@@ -66,7 +74,7 @@ async function bootstrap() {
   const { assets } = await loadAllAssets((ratio, done, total) => {
     const pct = Math.round(ratio * 100);
     if (barFill) barFill.style.width = `${pct}%`;
-    if (loadText) loadText.textContent = `正在載入 6 大地圖與劇情 CG 素材… ${done}/${total} (${pct}%)`;
+    if (loadText) loadText.textContent = `正在載入 6 大地圖與村落素材… ${done}/${total} (${pct}%)`;
   });
 
   if (loadOverlay) loadOverlay.classList.add('hidden');
@@ -88,6 +96,10 @@ async function bootstrap() {
   };
   save.story.rabbitKills = save.story.rabbitKills || 0;
   save.pet = save.pet || { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 };
+  save.skins = save.skins && Array.isArray(save.skins.owned) ? save.skins : { equipped: 'classic', owned: ['classic'] };
+  if (!save.skins.owned.includes('classic')) save.skins.owned.unshift('classic');
+  save.metNpcs = save.metNpcs && typeof save.metNpcs === 'object' ? save.metNpcs : {};
+  save.petTreats = typeof save.petTreats === 'number' ? save.petTreats : 2;
   ensureBoardReset(save);
   if (wasMigrated) persistSave(save);
 
@@ -184,6 +196,9 @@ async function bootstrap() {
     if (save.awakened) return;
     save.awakened = true;
     save.pet.hasCrown = true;
+    if (!save.skins.owned.includes('seraphim_white')) {
+      save.skins.owned.push('seraphim_white');
+    }
     save.stones = (save.stones || 0) + 10;
     save.scrolls = (save.scrolls || 0) + 3;
     save.gold = (save.gold || 0) + 20000;
@@ -198,7 +213,7 @@ async function bootstrap() {
     markDone('ch6_awakening');
     persistSave(save);
     engine?.syncFromSave(true);
-    const msg = `恭賀 ${save.name} 完成〈天空的最後誓言〉，熾天使之翼永久展開並刻名英雄碑！`;
+    const msg = `恭賀 ${save.name} 完成〈天空的最後誓言〉，熾天使之翼永久展開、純白聖天使皮膚解鎖並刻名英雄碑！`;
     ui.showBroadcast(msg);
     network?.sendBroadcast(msg);
     cutscene?.enqueue(STORY_SCENES.ch6_awakening, {
@@ -220,7 +235,10 @@ async function bootstrap() {
       engine?.grantQuestExp(fullExp, '支線獎勵');
       const r = q.rewards || {};
       const parts = [`EXP +${fullExp.toLocaleString()}`];
+      if (r.gold) { save.gold = (save.gold || 0) + r.gold; parts.push(`金幣 +${r.gold}`); }
       if (r.redPotions) { save.redPotions = (save.redPotions || 0) + r.redPotions; parts.push(`紅水 ×${r.redPotions}`); }
+      if (r.bluePotions) { save.bluePotions = (save.bluePotions || 0) + r.bluePotions; parts.push(`藍水 ×${r.bluePotions}`); }
+      if (r.petTreats) { save.petTreats = (save.petTreats || 0) + r.petTreats; parts.push(`小翼糖果 ×${r.petTreats}`); }
       if (r.stones) { save.stones = (save.stones || 0) + r.stones; parts.push(`強化石 ×${r.stones}`); }
       if (r.scrolls) { save.scrolls = (save.scrolls || 0) + r.scrolls; parts.push(`防爆守護卷 ×${r.scrolls}`); }
       if (r.gearBox) {
@@ -260,6 +278,8 @@ async function bootstrap() {
     if (bq.stones) save.stones = (save.stones || 0) + bq.stones;
     save.boardQuests.completedCount = Math.min(5, (save.boardQuests.completedCount || 0) + 1);
     const doneTitle = bq.title;
+    const doneClient = bq.client || '天使城冒險公會';
+    const doneLine = bq.completionLine || '委託完成，多謝你嘅協助！';
     const stoneTxt = bq.stones ? `・強化石 ×${bq.stones}` : '';
     if (save.boardQuests.completedCount < 5) {
       save.boardQuests.active = rollBoardQuest(save, bq.kind);
@@ -268,7 +288,14 @@ async function bootstrap() {
     }
     engine?.grantQuestExp(fullExp, '委託獎勵');
     persistSave(save);
-    ui.addChatMessage('system', '委託板', `完成〈${doneTitle}〉(${save.boardQuests.completedCount}/5)：EXP +${fullExp.toLocaleString()}・金幣 +${bq.gold || 0}${stoneTxt}`);
+    ui.addChatMessage('system', '委託板', `完成〈${doneTitle}〉(${save.boardQuests.completedCount}/5)：EXP +${fullExp.toLocaleString()}・金幣 +${bq.gold || 0}${stoneTxt}｜${doneClient}：「${doneLine}」`);
+    cutscene?.showSideToast({
+      speaker: 'npc_quest_ranger',
+      name: doneClient,
+      badge: '委託謝詞',
+      text: doneLine,
+      duration: 4200,
+    });
     ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
     ui.refreshModalIfOpen('side_quests');
   };
@@ -392,7 +419,7 @@ async function bootstrap() {
       });
       await network.connect(roomCode, engine.getNetworkState());
 
-      ui.addChatMessage('system', '系統', '歡迎來到 V2.3《天空的最後誓言》！12 個地域支線與委託板均給 100% 全額經驗，內掛打怪 0.5x。');
+      ui.addChatMessage('system', '系統', '歡迎來到 V3.0！6 大村落商店與換裝皮膚開放，18 個支線全額經驗，拖曳畫面即可自由移動。');
       if (offlineRw) {
         ui.openModal('offline', offlineRw);
       }
@@ -408,6 +435,112 @@ async function bootstrap() {
     onDialogueActive: (flag) => engine?.setDialogueActive(flag),
     onUseSkill: (i) => engine?.useSkill(i),
     onUseRedPotion: () => engine?.useRedPotion(false),
+    onUseBluePotion: () => engine?.useBluePotion(false),
+    onFeedPetTreat: () => engine?.feedPetTreat(),
+    onMiniMapClick: (rx, ry) => engine?.navigateByMiniMapRatio(rx, ry),
+    onSellBagItem: (uid) => {
+      const idx = (save.bag || []).findIndex((x) => x.uid === uid);
+      if (idx === -1) return;
+      const it = save.bag[idx];
+      const gold = RARITY_META[it.rarity || 'common']?.sellGold || 22;
+      save.bag.splice(idx, 1);
+      save.gold = (save.gold || 0) + gold;
+      audio.playPickup();
+      persistSave(save);
+      engine?.syncFromSave(false);
+      ui.addChatMessage('system', '出售', `已售出 ${it.name}，獲得 +${gold} 金幣！`);
+      ui.refreshModalIfOpen('bag');
+      ui.refreshModalIfOpen('equip_shop');
+    },
+    onBuyEquipItem: (mapId, shopId) => {
+      const stock = getEquipShopStock(mapId);
+      const entry = stock.find((x) => x.shopId === shopId);
+      if (!entry) return;
+      if ((save.gold || 0) < entry.price) {
+        ui.addChatMessage('system', '商店', `金幣不足！需要 ${entry.price.toLocaleString()} 金幣。`);
+        return;
+      }
+      if ((save.bag || []).length >= BAG_LIMIT) {
+        ui.addChatMessage('system', '商店', `背囊已滿（${BAG_LIMIT}/${BAG_LIMIT}），請先出售或分解裝備！`);
+        return;
+      }
+      save.gold -= entry.price;
+      const bought = {
+        ...entry,
+        uid: `buy_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      };
+      delete bought.price;
+      delete bought.shopId;
+      save.bag.push(bought);
+      audio.playPickup();
+      persistSave(save);
+      engine?.syncFromSave(false);
+      ui.addChatMessage('system', '裝備商', `已購入 [${getRarityLabel(bought.rarity)}] ${bought.name}，已放入背囊！`);
+      ui.refreshModalIfOpen('equip_shop');
+    },
+    onBuyShopConsumable: (mapId, stockId) => {
+      const stock = getItemShopStock(mapId);
+      const entry = stock.find((x) => x.id === stockId);
+      if (!entry) return;
+      if (entry.kind === 'skin') {
+        const owned = save.skins.owned;
+        if (owned.includes(entry.skinId) || (entry.skinId === 'seraphim_white' && save.awakened)) {
+          ui.addChatMessage('system', '道具商', '你已經擁有呢套皮膚啦，可以去【換裝】穿戴！');
+          return;
+        }
+      }
+      if ((save.gold || 0) < entry.price) {
+        ui.addChatMessage('system', '商店', `金幣不足！需要 ${entry.price.toLocaleString()} 金幣。`);
+        return;
+      }
+      save.gold -= entry.price;
+      if (entry.kind === 'redPot') save.redPotions = (save.redPotions || 0) + entry.qty;
+      else if (entry.kind === 'bluePot') save.bluePotions = (save.bluePotions || 0) + entry.qty;
+      else if (entry.kind === 'stone') save.stones = (save.stones || 0) + entry.qty;
+      else if (entry.kind === 'scroll') save.scrolls = (save.scrolls || 0) + entry.qty;
+      else if (entry.kind === 'petTreat') save.petTreats = (save.petTreats || 0) + entry.qty;
+      else if (entry.kind === 'skin') {
+        save.skins.owned.push(entry.skinId);
+        save.skins.equipped = entry.skinId;
+        network?.sendState(engine.getNetworkState());
+      }
+      audio.playPickup();
+      persistSave(save);
+      engine?.syncFromSave(false);
+      ui.addChatMessage('system', '道具商', `已購入 ${entry.name}${entry.kind === 'skin' ? ' 並自動換上！' : '！'}`);
+      ui.refreshModalIfOpen('item_shop');
+      ui.refreshModalIfOpen('wardrobe');
+    },
+    onBuyOrEquipSkin: (skinId) => {
+      const sk = getSkinById(skinId);
+      if (!sk) return;
+      const owned = save.skins.owned;
+      const isOwned = owned.includes(skinId) || (sk.unlockOnAwakened && save.awakened);
+      if (!isOwned) {
+        if ((save.gold || 0) < sk.price) {
+          ui.addChatMessage('system', '衣櫃', `金幣不足！需要 ${sk.price.toLocaleString()} 金幣購買「${sk.name}」。`);
+          return;
+        }
+        save.gold -= sk.price;
+        owned.push(skinId);
+        ui.addChatMessage('system', '衣櫃', `已購買並換上「${sk.name}」（${sk.bonusLabel}）！`);
+      } else {
+        ui.addChatMessage('system', '衣櫃', `已換上「${sk.name}」（${sk.bonusLabel}）！`);
+      }
+      save.skins.equipped = skinId;
+      audio.playPickup();
+      persistSave(save);
+      engine?.syncFromSave(false);
+      network?.sendState(engine.getNetworkState());
+      ui.refreshModalIfOpen('wardrobe');
+      ui.refreshModalIfOpen('bag');
+    },
+    onTalkToNpcStory: (npcId) => {
+      const vNpc = getVillageNpcById(npcId);
+      if (!vNpc?.talkScene) return;
+      ui.closeModal();
+      cutscene?.play(vNpc.talkScene);
+    },
     onToggleAutoBot: () => {
       const on = engine?.toggleAutoBot();
       ui.addChatMessage('system', '內掛', on ? '內掛中 • 0.5x EXP' : '已關內掛 • 100% EXP');
@@ -598,7 +731,7 @@ async function bootstrap() {
     ),
     onPerfectDodge: () => {
       if (recordBoardPerfectDodge(save)) {
-        ui.addChatMessage('system', '委託板', '今日委託「完美閃避」已達成！可點擊【委託板】領獎！');
+        ui.addChatMessage('system', '委託板', '今日委託「完美閃避」已達成！可點擊任務膠囊領獎！');
       }
       persistSave(save);
     },
@@ -606,7 +739,7 @@ async function bootstrap() {
     onOpenBag: () => ui.openModal('bag'),
     onOpenMonument: () => ui.openModal('monument'),
     onFocusChat: () => ui.focusChat(),
-    getNpcMarker: (npcId) => getNpcQuestMarker(npcId, save),
+    getNpcMarker: (npcId) => getNpcQuestMarker(npcId, save, engine?.currentMapId),
     onNpcInteract: (npcId) => {
       // 1. 主線最高優先
       if (npcId === 'blacksmith') {
@@ -641,7 +774,7 @@ async function bootstrap() {
         cutscene.play(bless.scene, {
           onComplete: () => {
             if (bless.allThreeDone) {
-              ui.addChatMessage('system', '支線完成', '已集齊三人祝福！請於【支線／委託】領取〈三人的最後祝福〉！');
+              ui.addChatMessage('system', '支線完成', '已集齊三人祝福！請於【委託與支線】領取〈三人的最後祝福〉！');
             }
             ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
           },
@@ -649,7 +782,7 @@ async function bootstrap() {
         return;
       }
 
-      // 3. 交付對應 NPC 嘅已完成支線
+      // 3. 交付對應 NPC 嘅已完成支線（覆蓋全部 21 位 NPC）
       for (const q of SIDE_QUESTS) {
         if (q.giver !== npcId) continue;
         if (getSideQuestState(save, q).status === 'ready') {
@@ -658,7 +791,34 @@ async function bootstrap() {
         }
       }
 
-      // 4. 預設互動
+      // 4. 6 地圖村落 18 位 NPC（裝備商 / 道具商 / 委託聯絡官）
+      const vNpc = getVillageNpcById(npcId);
+      if (vNpc) {
+        const firstMeet = !save.metNpcs[npcId];
+        if (firstMeet) {
+          save.metNpcs[npcId] = true;
+          persistSave(save);
+        }
+        const openRolePanel = () => {
+          if (vNpc.role === 'equip_shop') {
+            ui.equipShopTab = 'buy';
+            ui.openModal('equip_shop', { npc: vNpc });
+          } else if (vNpc.role === 'item_shop') {
+            ui.openModal('item_shop', { npc: vNpc });
+          } else {
+            ui.sideModalTab = 'regional';
+            ui.openModal('side_quests');
+          }
+        };
+        if ((firstMeet || vNpc.role === 'quest_npc') && vNpc.talkScene) {
+          cutscene.play(vNpc.talkScene, { onComplete: openRolePanel });
+        } else {
+          openRolePanel();
+        }
+        return;
+      }
+
+      // 5. 天使城主線 3 位預設互動
       if (npcId === 'blacksmith') {
         ui.openModal('forge');
         return;
@@ -852,6 +1012,7 @@ async function bootstrap() {
     },
   });
 
+  engine.setMiniMapCanvas(ui.getMiniMapCanvas());
   const startRoom = getRoomFromUrl() || save.roomCode || 'ANGEL-01';
   ui.showLoginModal(save, startRoom, wasReset);
 }

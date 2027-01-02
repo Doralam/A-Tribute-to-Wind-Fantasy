@@ -16,6 +16,8 @@ import {
   getTierIndex,
   getTierTitle,
 } from './progression.js';
+import { getVillage, getMapVillageNpcs, isPointInVillageSafe } from './villages.js';
+import { getSkinById } from './skins.js';
 
 export const WORLD_W = 2048;
 export const WORLD_H = 1152;
@@ -61,8 +63,8 @@ function segmentCrossesEllipse(ax, ay, bx, by, cx, cy, rx, ry) {
   return false;
 }
 
-function isInPlazaSafe(mapId, x) {
-  return mapId === 'angel_city' && x < 1265;
+function isSafeLocation(mapId, x, y) {
+  return isPointInVillageSafe(mapId, x, y);
 }
 
 export class GameEngine {
@@ -100,12 +102,26 @@ export class GameEngine {
 
     this.keys = new Set();
     this.clickRing = null;
+    this.miniMapCanvas = null;
+    this._miniMapTick = 0;
+    this.dragState = {
+      active: false,
+      pointerId: null,
+      startX: 0,
+      startY: 0,
+      curX: 0,
+      curY: 0,
+      dx: 0,
+      dy: 0,
+      moved: false,
+    };
 
     this.player = {
       id: 'local',
       name: '天使旅人',
       title: '見習女僕',
       classId: 'maid',
+      skinId: 'classic',
       lv: 1,
       exp: 0,
       expMax: calcExpNeeded(1),
@@ -234,7 +250,68 @@ export class GameEngine {
     this._onPointerDown = (e) => {
       if (!this.inGame || this.dialogueActive) return;
       if (e.button !== undefined && e.button !== 0) return;
-      this.handleWorldClick(e.clientX, e.clientY);
+      this.audio?.unlock?.();
+      this.dragState = {
+        active: true,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        curX: e.clientX,
+        curY: e.clientY,
+        dx: 0,
+        dy: 0,
+        moved: false,
+      };
+      try { this.canvas.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    };
+
+    this._onPointerMove = (e) => {
+      const ds = this.dragState;
+      if (!ds.active || e.pointerId !== ds.pointerId) return;
+      ds.curX = e.clientX;
+      ds.curY = e.clientY;
+      const ox = ds.curX - ds.startX;
+      const oy = ds.curY - ds.startY;
+      const distPx = Math.hypot(ox, oy);
+      if (distPx > 12) {
+        ds.moved = true;
+        const maxR = 52;
+        const scale = Math.min(1, distPx / maxR);
+        ds.dx = (ox / distPx) * scale;
+        ds.dy = (oy / distPx) * scale;
+        this.pathQueue = [];
+        this.pathOnArrive = null;
+        this.selectedTargetId = null;
+        this.pendingSkillIdx = null;
+        if (this.player.action === 'sit') this.player.action = 'idle';
+      }
+    };
+
+    this._onPointerUp = (e) => {
+      const ds = this.dragState;
+      if (!ds.active || e.pointerId !== ds.pointerId) return;
+      const wasDrag = ds.moved;
+      const endX = e.clientX;
+      const endY = e.clientY;
+      ds.active = false;
+      ds.pointerId = null;
+      ds.dx = 0;
+      ds.dy = 0;
+      ds.moved = false;
+      try { this.canvas.releasePointerCapture?.(e.pointerId); } catch { /* ignore */ }
+      if (!wasDrag && this.inGame && !this.dialogueActive) {
+        this.handleWorldClick(endX, endY);
+      }
+    };
+
+    this._onPointerCancel = (e) => {
+      const ds = this.dragState;
+      if (!ds.active || (e.pointerId !== undefined && e.pointerId !== ds.pointerId)) return;
+      ds.active = false;
+      ds.pointerId = null;
+      ds.dx = 0;
+      ds.dy = 0;
+      ds.moved = false;
     };
 
     this._onContextMenu = (e) => e.preventDefault();
@@ -242,6 +319,9 @@ export class GameEngine {
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
+    this.canvas.addEventListener('pointermove', this._onPointerMove);
+    this.canvas.addEventListener('pointerup', this._onPointerUp);
+    this.canvas.addEventListener('pointercancel', this._onPointerCancel);
     this.canvas.addEventListener('contextmenu', this._onContextMenu);
   }
 
@@ -252,6 +332,9 @@ export class GameEngine {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     this.canvas.removeEventListener('pointerdown', this._onPointerDown);
+    this.canvas.removeEventListener('pointermove', this._onPointerMove);
+    this.canvas.removeEventListener('pointerup', this._onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this._onPointerCancel);
     this.canvas.removeEventListener('contextmenu', this._onContextMenu);
   }
 
@@ -273,6 +356,15 @@ export class GameEngine {
       // 390×844 手機豎屏：確保 100% 鋪滿畫面無黑邊（minZoomToCover ≈ 0.733）
       this.cameraZoom = minZoomToCover;
     }
+    this._clampCamera();
+  }
+
+  _clampCamera() {
+    if (!this.cameraZoom) return;
+    const halfViewW = (this.viewW / 2) / this.cameraZoom;
+    const halfViewH = (this.viewH / 2) / this.cameraZoom;
+    this.camera.x = WORLD_W <= halfViewW * 2 ? WORLD_W / 2 : clamp(this.camera.x, halfViewW, WORLD_W - halfViewW);
+    this.camera.y = WORLD_H <= halfViewH * 2 ? WORLD_H / 2 : clamp(this.camera.y, halfViewH, WORLD_H - halfViewH);
   }
 
   start() {
@@ -292,7 +384,14 @@ export class GameEngine {
 
   setDialogueActive(flag) {
     this.dialogueActive = Boolean(flag);
-    if (flag) this.keys.clear();
+    if (flag) {
+      this.keys.clear();
+      this.dragState.active = false;
+      this.dragState.pointerId = null;
+      this.dragState.moved = false;
+      this.dragState.dx = 0;
+      this.dragState.dy = 0;
+    }
   }
 
   bindSaveData(save) {
@@ -300,6 +399,7 @@ export class GameEngine {
     this.player.id = save.playerId || this.player.id;
     this.player.name = save.name || '天使旅人';
     this.player.classId = CLASSES[save.classId] ? save.classId : 'maid';
+    this.player.skinId = save.skins?.equipped || 'classic';
     this.player.lv = Math.max(1, Math.min(MAX_LEVEL, save.lv || 1));
     this.player.exp = save.exp || 0;
     this.player.enhance = clamp(save.enhance ?? 0, 0, 10);
@@ -333,6 +433,7 @@ export class GameEngine {
     this.inGame = true;
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
+    this._clampCamera();
     this._showMapBanner(def.name, `${def.recText} • ${def.desc}`);
     this.cb.onHudUpdate?.(this.getHudSnapshot());
     this.cb.onStateSync?.(this.getNetworkState(), true);
@@ -340,6 +441,7 @@ export class GameEngine {
 
   syncFromSave(fullHeal = false) {
     if (!this.saveRef) return;
+    this.player.skinId = this.saveRef.skins?.equipped || 'classic';
     this.player.enhance = clamp(this.saveRef.enhance ?? 0, 0, 10);
     this.player.awakened = Boolean(this.saveRef.awakened);
     this.player.equipped = this.saveRef.equipped;
@@ -377,6 +479,7 @@ export class GameEngine {
       id: p.id,
       name: p.name,
       classId: p.classId,
+      skinId: p.skinId || 'classic',
       mapId: this.towerState?.active ? 'trial_tower' : this.currentMapId,
       lv: p.lv,
       enhance: p.enhance,
@@ -399,7 +502,7 @@ export class GameEngine {
     const p = this.player;
     const mapDef = MAPS[this.currentMapId] || MAPS.angel_city;
     const now = Date.now();
-    const isSafeZone = !this.towerState?.active && isInPlazaSafe(this.currentMapId, p.x);
+    const isSafeZone = !this.towerState?.active && isSafeLocation(this.currentMapId, p.x, p.y);
 
     // 只在聖光祭壇或戰鬥中遇見精英／寶箱波利／試煉塔王時回傳血條資訊
     let activeBossBar = null;
@@ -459,6 +562,7 @@ export class GameEngine {
       mapId: this.currentMapId,
       mapName: mapDef.name,
       shortMapName: mapDef.shortName,
+      villageName: getVillage(this.currentMapId)?.name || '',
       recText: mapDef.recText,
       isSafeZone,
       x: p.x,
@@ -466,6 +570,7 @@ export class GameEngine {
       name: p.name,
       title: p.title,
       classId: p.classId,
+      skinId: p.skinId || 'classic',
       lv: p.lv,
       exp: Math.floor(p.exp),
       expMax: p.expMax,
@@ -481,6 +586,7 @@ export class GameEngine {
       scrolls: this.saveRef?.scrolls || 0,
       redPotions: this.saveRef?.redPotions || 0,
       bluePotions: this.saveRef?.bluePotions || 0,
+      petTreats: this.saveRef?.petTreats || 0,
       enhance: p.enhance,
       angelSeals: this.saveRef?.angelSeals || 0,
       awakened: p.awakened,
@@ -685,6 +791,7 @@ export class GameEngine {
     this.player.petY = c.y - 8;
     this.camera.x = c.x;
     this.camera.y = c.y;
+    this._clampCamera();
     this.pathQueue = opts?.preservePath ? this.pathQueue : [];
     this.pathOnArrive = opts?.preservePath ? this.pathOnArrive : null;
 
@@ -974,11 +1081,22 @@ export class GameEngine {
   }
 
   autoNavigateToNpc(npcId) {
-    const npc = STORY_NPCS[npcId];
-    if (!npc) return;
-    this.autoNavigateToTarget('angel_city', npc.x, npc.y + 62, () => {
-      this.cb.onNpcInteract?.(npcId);
-    });
+    const storyNpc = STORY_NPCS[npcId];
+    if (storyNpc) {
+      this.autoNavigateToTarget('angel_city', storyNpc.x, storyNpc.y + 62, () => {
+        this.cb.onNpcInteract?.(npcId);
+      });
+      return;
+    }
+    for (const mId of MAP_ORDER) {
+      const vNpc = getMapVillageNpcs(mId).find((n) => n.id === npcId);
+      if (vNpc) {
+        this.autoNavigateToTarget(mId, vNpc.x, vNpc.y + 56, () => {
+          this.cb.onNpcInteract?.(npcId);
+        });
+        return;
+      }
+    }
   }
 
   autoNavigateToMob(mapId, targetMobType = null, fallbackX = null, fallbackY = null) {
@@ -1045,9 +1163,9 @@ export class GameEngine {
     this.audio?.unlock?.();
     const world = this.screenToWorld(clientX, clientY);
 
-    // 點擊天使城 NPC 或英雄碑
-    if (this.currentMapId === 'angel_city' && !this.towerState?.active) {
-      if (dist(world.x, world.y, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y - 45) < 70) {
+    if (!this.towerState?.active) {
+      // 點擊天使城英雄碑
+      if (this.currentMapId === 'angel_city' && dist(world.x, world.y, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y - 45) < 70) {
         this.audio?.playClick?.();
         this.pendingSkillIdx = null;
         if (dist(this.player.x, this.player.y, HERO_MONUMENT_POS.x, HERO_MONUMENT_POS.y) < 165) {
@@ -1060,15 +1178,19 @@ export class GameEngine {
         return;
       }
 
-      for (const npcId of NPC_ORDER) {
-        const npc = STORY_NPCS[npcId];
-        if (dist(world.x, world.y, npc.x, npc.y - 36) < 58) {
+      // 點擊當前地圖任何 NPC（天使城主線 3 位 + 每圖村落 3 位商販/聯絡官）
+      const activeNpcs = [
+        ...(this.currentMapId === 'angel_city' ? NPC_ORDER.map((id) => STORY_NPCS[id]).filter(Boolean) : []),
+        ...getMapVillageNpcs(this.currentMapId),
+      ];
+      for (const npc of activeNpcs) {
+        if (dist(world.x, world.y, npc.x, npc.y - 36) < 60) {
           this.audio?.playClick?.();
           this.pendingSkillIdx = null;
           if (dist(this.player.x, this.player.y, npc.x, npc.y) < 170) {
-            this.cb.onNpcInteract?.(npcId);
+            this.cb.onNpcInteract?.(npc.id);
           } else {
-            this.autoNavigateToNpc(npcId);
+            this.autoNavigateToNpc(npc.id);
           }
           return;
         }
@@ -1151,7 +1273,7 @@ export class GameEngine {
 
   useRedPotion(silentIfFull = false) {
     if (!this.saveRef || (this.saveRef.redPotions || 0) <= 0) {
-      if (!silentIfFull) this.cb.onSystemMsg?.('紅藥水已用完！打怪或離線掛機可補充。');
+      if (!silentIfFull) this.cb.onSystemMsg?.('紅藥水已用完！可於村落道具商購買或打怪補充。');
       return false;
     }
     if (silentIfFull && this.player.hp >= this.player.maxHp * 0.96) return false;
@@ -1159,8 +1281,57 @@ export class GameEngine {
     const heal = Math.round(this.player.maxHp * 0.42 + 95);
     this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
     this.audio?.playPotion?.();
-    this._spawnFloatingText(this.player.x, this.player.y - 82, `+${heal} HP`, '#5aff9c', 1.15);
-    this._spawnVfx('heal_ring', this.player.x, this.player.y, '#5aff9c', 52);
+    this._spawnFloatingText(this.player.x, this.player.y - 82, `+${heal} HP`, '#25b568', 1.15);
+    this._spawnVfx('heal_ring', this.player.x, this.player.y, '#4ad68c', 52);
+    this.cb.onSaveNeeded?.();
+    this.cb.onHudUpdate?.(this.getHudSnapshot());
+    return true;
+  }
+
+  useBluePotion(silentIfFull = false) {
+    if (!this.saveRef || (this.saveRef.bluePotions || 0) <= 0) {
+      if (!silentIfFull) this.cb.onSystemMsg?.('藍藥水已用完！可於村落道具商購買補充。');
+      return false;
+    }
+    if (silentIfFull && this.player.mp >= this.player.maxMp * 0.96) return false;
+    this.saveRef.bluePotions -= 1;
+    const gain = Math.round(this.player.maxMp * 0.55 + 65);
+    this.player.mp = Math.min(this.player.maxMp, this.player.mp + gain);
+    this.audio?.playPotion?.();
+    this._spawnFloatingText(this.player.x, this.player.y - 82, `+${gain} MP`, '#1c8ede', 1.1);
+    this._spawnVfx('heal_ring', this.player.x, this.player.y, '#52beff', 48);
+    this.cb.onSaveNeeded?.();
+    this.cb.onHudUpdate?.(this.getHudSnapshot());
+    return true;
+  }
+
+  feedPetTreat() {
+    if (!this.saveRef || !this.saveRef.pet?.unlocked) {
+      this.cb.onSystemMsg?.('小翼尚未解鎖（Lv.12 翡翠森林劇情解鎖）。');
+      return false;
+    }
+    if ((this.saveRef.petTreats || 0) <= 0) {
+      this.cb.onSystemMsg?.('寵物糖果不足！可於村落道具商購買。');
+      return false;
+    }
+    this.saveRef.petTreats -= 1;
+    this.saveRef.pet.exp += 120;
+    let leveled = false;
+    while (this.saveRef.pet.exp >= this.saveRef.pet.expMax && this.saveRef.pet.lv < 30) {
+      this.saveRef.pet.exp -= this.saveRef.pet.expMax;
+      this.saveRef.pet.lv += 1;
+      this.saveRef.pet.expMax = Math.round(80 * Math.pow(this.saveRef.pet.lv, 1.32));
+      leveled = true;
+    }
+    this.recomputeStats(false);
+    this.audio?.playPickup?.();
+    this._spawnFloatingText(
+      this.player.petX,
+      this.player.petY - 40,
+      leveled ? `小翼升級 Lv.${this.saveRef.pet.lv}!` : '+120 小翼EXP',
+      '#d99816',
+      leveled ? 1.18 : 0.98
+    );
     this.cb.onSaveNeeded?.();
     this.cb.onHudUpdate?.(this.getHudSnapshot());
     return true;
@@ -1182,7 +1353,7 @@ export class GameEngine {
     }
 
     // 安全區防呆：絕不扣 MP、絕不觸發冷卻
-    if (!this.towerState?.active && isInPlazaSafe(this.currentMapId, this.player.x)) {
+    if (!this.towerState?.active && isSafeLocation(this.currentMapId, this.player.x, this.player.y)) {
       this._spawnFloatingText(this.player.x, this.player.y - 92, '安全區無法施法', '#ffe285', 1.0);
       return false;
     }
@@ -1270,7 +1441,7 @@ export class GameEngine {
   spaceAction() {
     this.audio?.unlock?.();
     if (this._tryManualPickup()) return;
-    if (!this.towerState?.active && isInPlazaSafe(this.currentMapId, this.player.x)) {
+    if (!this.towerState?.active && isSafeLocation(this.currentMapId, this.player.x, this.player.y)) {
       this._spawnFloatingText(this.player.x, this.player.y - 92, '安全區無法攻擊', '#ffe285', 0.96);
       return;
     }
@@ -1514,7 +1685,7 @@ export class GameEngine {
 
     // 內掛零發呆：撃敗目標後即時切換下一隻最近怪物
     if (this.autoBot) {
-      if (!isInPlazaSafe(this.currentMapId, this.player.x)) {
+      if (!isSafeLocation(this.currentMapId, this.player.x, this.player.y)) {
         this.pathQueue = [];
         this.pathOnArrive = null;
       }
@@ -1821,6 +1992,7 @@ export class GameEngine {
         ex.lv = st.lv || ex.lv;
         ex.enhance = st.enhance ?? ex.enhance;
         ex.awakened = Boolean(st.awakened);
+        ex.skinId = st.skinId || ex.skinId || 'classic';
         ex.mapId = st.mapId || 'angel_city';
         ex.chatText = st.chatText || '';
         ex.emoteIcon = st.emoteIcon || '';
@@ -1829,6 +2001,7 @@ export class GameEngine {
       } else {
         this.remotePlayers.set(id, {
           ...st,
+          skinId: st.skinId || 'classic',
           mapId: st.mapId || 'angel_city',
           targetX: st.x ?? PLAYER_SPAWN.x,
           targetY: st.y ?? PLAYER_SPAWN.y,
@@ -1892,7 +2065,7 @@ export class GameEngine {
     if (!this.inGame) return;
 
     this._updateAmbient(dt);
-    if (this.currentMapId === 'angel_city') this._updateNpcBubbles(dt);
+    if (!this.towerState?.active) this._updateNpcBubbles(dt);
 
     const p = this.player;
     p.attackCooldown = Math.max(0, p.attackCooldown - dt);
@@ -1918,14 +2091,14 @@ export class GameEngine {
     }
 
     // 安全區每秒回血 8% HP / 10% MP；坐下額外加速
-    if (!this.towerState?.active && isInPlazaSafe(this.currentMapId, p.x)) {
+    if (!this.towerState?.active && isSafeLocation(this.currentMapId, p.x, p.y)) {
       this.safeRegenAccum += dt;
       if (this.safeRegenAccum >= 1.0) {
         this.safeRegenAccum -= 1.0;
         if (p.hp < p.maxHp) {
           const h = Math.round(p.maxHp * 0.08);
           p.hp = Math.min(p.maxHp, p.hp + h);
-          this._spawnFloatingText(p.x, p.y - 84, `+${h}`, '#5aff9c', 0.85);
+          this._spawnFloatingText(p.x, p.y - 84, `+${h}`, '#2bbf6b', 0.85);
         }
         if (p.mp < p.maxMp) {
           p.mp = Math.min(p.maxMp, p.mp + Math.round(p.maxMp * 0.1));
@@ -1999,8 +2172,15 @@ export class GameEngine {
     if (this.keys.has('a') || this.keys.has('arrowleft')) moveX -= 1;
     if (this.keys.has('d') || this.keys.has('arrowright')) moveX += 1;
 
+    // 觸控拖曳虛擬搖桿 360° 連續走位
+    if (moveX === 0 && moveY === 0 && this.dragState?.active && this.dragState.moved) {
+      moveX = this.dragState.dx;
+      moveY = this.dragState.dy;
+    }
+
     if (moveX !== 0 || moveY !== 0) {
       const len = Math.hypot(moveX, moveY);
+      const speedScale = (this.dragState?.active && this.dragState.moved && len < 1) ? len : 1;
       moveX /= len;
       moveY /= len;
       this.pathQueue = [];
@@ -2008,14 +2188,14 @@ export class GameEngine {
       this.selectedTargetId = null;
       this.pendingSkillIdx = null;
       if (p.action === 'sit') p.action = 'idle';
-      const next = this.constrainPosition(p.x + moveX * p.speed * dt, p.y + moveY * p.speed * dt, p.x, p.y);
+      const next = this.constrainPosition(p.x + moveX * p.speed * speedScale * dt, p.y + moveY * p.speed * speedScale * dt, p.x, p.y);
       p.x = next.x;
       p.y = next.y;
       p.targetX = p.x;
       p.targetY = p.y;
       p.facing = moveX < 0 ? -1 : moveX > 0 ? 1 : p.facing;
       p.action = 'walk';
-      p.walkPhase += dt * 13.5;
+      p.walkPhase += dt * 13.5 * Math.max(0.45, speedScale);
       return;
     }
 
@@ -2035,9 +2215,14 @@ export class GameEngine {
         }
       }
 
-      // 若身處天使城安全區，自動走出城去草原（經東南石階直往南側史萊姆）
-      if (isInPlazaSafe(this.currentMapId, p.x) && this.pathQueue.length === 0) {
-        this.pathQueue = this._buildWaypoints(p.x, p.y, 1505, 815);
+      // 若身處安全區，自動走出城或出村去怪區
+      if (isSafeLocation(this.currentMapId, p.x, p.y) && this.pathQueue.length === 0) {
+        if (this.currentMapId === 'angel_city') {
+          this.pathQueue = this._buildWaypoints(p.x, p.y, 1505, 815);
+        } else {
+          const nt = this._findBestTarget(9999);
+          if (nt) this.pathQueue = this._buildWaypoints(p.x, p.y, nt.x, nt.y);
+        }
       }
 
       if (this.pathQueue.length === 0) {
@@ -2161,6 +2346,7 @@ export class GameEngine {
 
   _updateMobs(dt) {
     const p = this.player;
+    const village = !this.towerState?.active ? getVillage(this.currentMapId) : null;
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
       if (!m.alive) {
@@ -2217,7 +2403,7 @@ export class GameEngine {
       }
 
       const dToP = dist(p.x, p.y, m.x, m.y);
-      const canAggro = !isInPlazaSafe(this.currentMapId, p.x);
+      const canAggro = !isSafeLocation(this.currentMapId, p.x, p.y);
 
       if (canAggro && (m.aggro || dToP < (m.isElite ? 260 : 185))) {
         m.aggro = true;
@@ -2268,6 +2454,16 @@ export class GameEngine {
             m.y = next.y;
             m.facing = Math.cos(ang) >= 0 ? 1 : -1;
           }
+          if (village?.safeType === 'circle' && village.safeZone?.cx) {
+            const dxv = m.x - village.safeZone.cx;
+            const dyv = m.y - village.safeZone.cy;
+            const dv = Math.hypot(dxv, dyv);
+            const minR = village.safeZone.r + 14;
+            if (dv < minR && dv > 0.01) {
+              m.x = village.safeZone.cx + (dxv / dv) * minR;
+              m.y = village.safeZone.cy + (dyv / dv) * minR;
+            }
+          }
           continue;
         }
       }
@@ -2287,6 +2483,16 @@ export class GameEngine {
         m.x = next.x;
         m.y = next.y;
         m.facing = Math.cos(ang) >= 0 ? 1 : -1;
+      }
+      if (village?.safeType === 'circle' && village.safeZone?.cx) {
+        const dxv = m.x - village.safeZone.cx;
+        const dyv = m.y - village.safeZone.cy;
+        const dv = Math.hypot(dxv, dyv);
+        const minR = village.safeZone.r + 14;
+        if (dv < minR && dv > 0.01) {
+          m.x = village.safeZone.cx + (dxv / dv) * minR;
+          m.y = village.safeZone.cy + (dyv / dv) * minR;
+        }
       }
     }
 
@@ -2595,25 +2801,202 @@ export class GameEngine {
   }
 
   _updateNpcBubbles(dt) {
-    for (const id of NPC_ORDER) {
-      const b = this.npcBubbles[id];
-      const npc = STORY_NPCS[id];
-      if (!b || !npc) continue;
+    const activeNpcs = [];
+    if (this.currentMapId === 'angel_city') {
+      for (const id of NPC_ORDER) {
+        if (STORY_NPCS[id]) activeNpcs.push(STORY_NPCS[id]);
+      }
+    }
+    for (const vNpc of getMapVillageNpcs(this.currentMapId)) {
+      activeNpcs.push(vNpc);
+    }
+
+    for (const npc of activeNpcs) {
+      if (!npc.idleBubbles || !npc.idleBubbles.length) continue;
+      let b = this.npcBubbles[npc.id];
+      if (!b) {
+        b = { text: '', timer: 0, idx: 0, nextIn: 3 + Math.random() * 6 };
+        this.npcBubbles[npc.id] = b;
+      }
       if (b.timer > 0) {
         b.timer -= dt;
         if (b.timer <= 0) {
           b.text = '';
-          b.nextIn = 7 + Math.random() * 5;
+          b.nextIn = 8 + Math.random() * 6;
         }
       } else {
         b.nextIn -= dt;
         if (b.nextIn <= 0) {
           b.idx = (b.idx + 1) % npc.idleBubbles.length;
           b.text = npc.idleBubbles[b.idx];
-          b.timer = 4.6;
+          b.timer = 4.4;
         }
       }
     }
+  }
+
+  // ----- Live Mini-map API -----
+  setMiniMapCanvas(el) {
+    this.miniMapCanvas = el || null;
+  }
+
+  navigateByMiniMapRatio(rx, ry) {
+    if (!this.inGame || this.dialogueActive || this.towerState?.active) return;
+    const wx = clamp(rx, 0.04, 0.96) * WORLD_W;
+    const wy = clamp(ry, 0.08, 0.96) * WORLD_H;
+    const dest = this.constrainPosition(wx, wy);
+    this.autoBot = false;
+    this.selectedTargetId = null;
+    this.pendingSkillIdx = null;
+    this.pathOnArrive = null;
+    this.pathQueue = this._buildWaypoints(this.player.x, this.player.y, dest.x, dest.y);
+    this.player.targetX = this.pathQueue[0].x;
+    this.player.targetY = this.pathQueue[0].y;
+    if (this.player.action === 'sit') this.player.action = 'idle';
+    this.clickRing = { x: dest.x, y: dest.y, t: 0, dur: 0.75 };
+    this.audio?.playClick?.();
+  }
+
+  renderMiniMap(canvasEl) {
+    if (!canvasEl || !this.inGame) return;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return;
+    const w = canvasEl.width;
+    const h = canvasEl.height;
+    const sx = w / WORLD_W;
+    const sy = h / WORLD_H;
+    ctx.clearRect(0, 0, w, h);
+
+    const mapDef = MAPS[this.currentMapId] || MAPS.angel_city;
+    const bgImg = this.assets[mapDef.bgKey];
+    if (bgImg) {
+      ctx.drawImage(bgImg, 0, 0, w, h);
+    } else {
+      ctx.fillStyle = '#dceaf5';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 柔和白霧蒙層增加雷達點對比
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.16)';
+    ctx.fillRect(0, 0, w, h);
+
+    // 村落安全區範圍
+    const village = getVillage(this.currentMapId);
+    if (village && !this.towerState?.active) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(66, 209, 138, 0.22)';
+      ctx.strokeStyle = 'rgba(28, 138, 86, 0.8)';
+      ctx.lineWidth = 1.2;
+      if (village.safeType === 'angel_plaza') {
+        const sw = (village.safeZone?.maxX || 1265) * sx;
+        ctx.fillRect(0, 0, sw, h);
+        ctx.strokeRect(0.5, 0.5, sw, h - 1);
+      } else if (village.safeZone?.cx) {
+        ctx.beginPath();
+        ctx.ellipse(village.safeZone.cx * sx, village.safeZone.cy * sy, village.safeZone.r * sx, village.safeZone.r * sy, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 傳送陣（青藍）
+    if (!this.towerState?.active) {
+      for (const portal of mapDef.portals || []) {
+        ctx.fillStyle = '#38c9ff';
+        ctx.strokeStyle = '#0d4c7a';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(portal.x * sx, portal.y * sy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // NPC（暖金／翡翠）
+    if (!this.towerState?.active) {
+      const npcs = [
+        ...(this.currentMapId === 'angel_city' ? NPC_ORDER.map((id) => STORY_NPCS[id]).filter(Boolean) : []),
+        ...getMapVillageNpcs(this.currentMapId),
+      ];
+      for (const n of npcs) {
+        ctx.fillStyle = n.role === 'item_shop' ? '#24b378' : n.role === 'quest_npc' ? '#1c8ede' : '#f2b82e';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(n.x * sx, n.y * sy, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // 怪物 / 精英 / 寶箱波利
+    for (const m of this.mobs) {
+      if (!m.alive) continue;
+      if (m.isChest) {
+        ctx.fillStyle = '#ffd833';
+        ctx.strokeStyle = '#6e4202';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(m.x * sx, m.y * sy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (m.isElite) {
+        ctx.fillStyle = '#ff6b3d';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(m.x * sx, m.y * sy, 3.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#eb4460';
+        ctx.beginPath();
+        ctx.arc(m.x * sx, m.y * sy, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 世界王（紅金大星）
+    if (this.boss && this.boss.alive) {
+      const bp = 4.6 + Math.sin(this.time * 5) * 0.8;
+      ctx.fillStyle = '#ff2e4c';
+      ctx.strokeStyle = '#ffe566';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(this.boss.x * sx, this.boss.y * sy, bp, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 同圖朋友（亮藍）
+    const myMap = this.towerState?.active ? 'trial_tower' : this.currentMapId;
+    for (const rp of this.remotePlayers.values()) {
+      if ((rp.mapId || 'angel_city') !== myMap) continue;
+      ctx.fillStyle = '#2596ff';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(rp.x * sx, rp.y * sy, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 玩家自己（脈動翠綠＋白邊）
+    const px = this.player.x * sx;
+    const py = this.player.y * sy;
+    const pr = 3.8 + Math.sin(this.time * 6) * 0.5;
+    ctx.fillStyle = 'rgba(34, 214, 118, 0.35)';
+    ctx.beginPath();
+    ctx.arc(px, py, pr + 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1cc96b';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
 
   // ----- 主繪圖 Render -----
@@ -2622,7 +3005,7 @@ export class GameEngine {
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
 
-    ctx.fillStyle = '#0d1930';
+    ctx.fillStyle = '#eef4fa';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
     let sx = 0;
@@ -2632,21 +3015,27 @@ export class GameEngine {
       sy = (Math.random() - 0.5) * this.shakeMag * 2;
     }
 
+    this._clampCamera();
     ctx.save();
     ctx.translate(this.viewW / 2 + sx, this.viewH / 2 + sy);
     ctx.scale(this.cameraZoom, this.cameraZoom);
     ctx.translate(-this.camera.x, -this.camera.y);
 
-    // 1. 背景地圖
+    // 1. 背景地圖（微幅外擴避免震屏露出白邊）
     const mapDef = MAPS[this.currentMapId] || MAPS.angel_city;
     const bgImg = this.assets[mapDef.bgKey];
     if (bgImg) {
-      ctx.drawImage(bgImg, 0, 0, WORLD_W, WORLD_H);
+      ctx.drawImage(bgImg, -14, -14, WORLD_W + 28, WORLD_H + 28);
     }
 
     // 2. 天使城噴泉閃光 & 英雄碑 & 草原石橋微光
     if (this.currentMapId === 'angel_city' && !this.towerState?.active) {
       this._renderAngelCityLandmarks(ctx);
+    }
+
+    // 2b. 每張地圖專屬小村落安全區與 2.5D 市集攤檔
+    if (!this.towerState?.active) {
+      this._renderVillageCamp(ctx);
     }
 
     // 3. 藍色魔法傳送陣
@@ -2662,13 +3051,18 @@ export class GameEngine {
     // 5. 點擊光圈指示器
     if (this.clickRing) this._renderClickRing(ctx);
 
-    // 6. Y-Sorting 收集所有實體（NPC、玩家、寵物、遠端同圖朋友、怪、Boss、掉落物）
+    // 6. Y-Sorting 收集所有實體（主線 NPC、村落商販/聯絡官 NPC、玩家、寵物、朋友、怪、Boss、掉落物）
     const drawList = [];
 
-    if (this.currentMapId === 'angel_city' && !this.towerState?.active) {
-      for (const id of NPC_ORDER) {
-        const npc = STORY_NPCS[id];
-        drawList.push({ y: npc.y, draw: () => this._renderNpc(ctx, npc) });
+    if (!this.towerState?.active) {
+      if (this.currentMapId === 'angel_city') {
+        for (const id of NPC_ORDER) {
+          const npc = STORY_NPCS[id];
+          drawList.push({ y: npc.y, draw: () => this._renderNpc(ctx, npc) });
+        }
+      }
+      for (const vNpc of getMapVillageNpcs(this.currentMapId)) {
+        drawList.push({ y: vNpc.y, draw: () => this._renderNpc(ctx, vNpc) });
       }
     }
 
@@ -2711,19 +3105,24 @@ export class GameEngine {
 
     ctx.restore();
 
+    // 畫面拖曳虛擬搖桿（半透明珍珠白＋香檳金環）
+    if (this.dragState?.active && this.dragState.moved) {
+      this._renderDragJoystick(ctx);
+    }
+
     // 畫面閃光（大招／Boss 擊破）
     if (this.screenFlash > 0) {
-      ctx.fillStyle = `rgba(255, 248, 210, ${this.screenFlash * 0.55})`;
+      ctx.fillStyle = `rgba(255, 250, 224, ${this.screenFlash * 0.55})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
-    // 地圖切換淡入淡出
+    // 地圖切換淡入淡出（珍珠白霧轉場）
     if (this.transitionAlpha > 0) {
-      ctx.fillStyle = `rgba(9, 18, 38, ${this.transitionAlpha})`;
+      ctx.fillStyle = `rgba(250, 248, 242, ${this.transitionAlpha})`;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
-    // 地圖抵達優雅浮標（與對話框錯開顯示）
+    // 地圖抵達優雅浮標（半透明珍珠白＋香檳金邊＋深墨字體，與對話框錯開顯示）
     if (this.mapBannerTimer > 0 && this.mapBannerText && !this.dialogueActive) {
       const a = Math.min(1, this.mapBannerTimer / 0.5, (2.6 - this.mapBannerTimer + 0.15) * 3);
       ctx.save();
@@ -2731,22 +3130,164 @@ export class GameEngine {
       const bw = Math.min(this.viewW * 0.86, 420);
       const bx = (this.viewW - bw) / 2;
       const by = this.viewW < 768 ? Math.max(this.viewH * 0.42, 315) : Math.max(this.viewH * 0.36, 255);
-      ctx.fillStyle = 'rgba(14, 26, 54, 0.88)';
-      ctx.strokeStyle = '#e6c474';
-      ctx.lineWidth = 2;
+      ctx.fillStyle = 'rgba(255, 253, 248, 0.92)';
+      ctx.strokeStyle = '#cfa24f';
+      ctx.lineWidth = 2.2;
       this._roundRect(ctx, bx, by, bw, 68, 16);
       ctx.fill();
       ctx.stroke();
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffe599';
+      ctx.fillStyle = '#9c6309';
       ctx.font = 'bold 20px "Noto Sans TC", sans-serif';
       ctx.fillText(`✦ ${this.mapBannerText} ✦`, this.viewW / 2, by + 30);
-      ctx.fillStyle = '#d9eeff';
+      ctx.fillStyle = '#4a3f59';
       ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
       ctx.fillText(this.mapBannerSub, this.viewW / 2, by + 53);
       ctx.restore();
     }
 
+    ctx.restore();
+
+    // Live Mini-map 節流刷新（約 20fps）
+    if (this.miniMapCanvas && this.inGame) {
+      if (!this._miniMapTick || this.time - this._miniMapTick >= 0.05 || this._miniMapTick > this.time) {
+        this._miniMapTick = this.time;
+        this.renderMiniMap(this.miniMapCanvas);
+      }
+    }
+  }
+
+  _renderDragJoystick(ctx) {
+    const ds = this.dragState;
+    const maxR = 52;
+    const distRaw = Math.hypot(ds.curX - ds.startX, ds.curY - ds.startY) || 1;
+    const clampedR = Math.min(maxR, distRaw);
+    const tx = ds.startX + ((ds.curX - ds.startX) / distRaw) * clampedR;
+    const ty = ds.startY + ((ds.curY - ds.startY) / distRaw) * clampedR;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.42)';
+    ctx.strokeStyle = 'rgba(207, 162, 79, 0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(ds.startX, ds.startY, maxR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 內圈指針方向環
+    ctx.strokeStyle = 'rgba(20, 114, 184, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(ds.startX, ds.startY, maxR * 0.56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 拇指圓球
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.92)';
+    ctx.strokeStyle = '#cfa24f';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(tx, ty, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#1472b8';
+    ctx.beginPath();
+    ctx.arc(tx, ty, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _renderVillageCamp(ctx) {
+    const v = getVillage(this.currentMapId);
+    if (!v) return;
+
+    ctx.save();
+    // 地圖 2–6 村落安全區地面光環＋石磚墊
+    if (v.safeType === 'circle' && v.safeZone?.cx) {
+      const { cx, cy, r } = v.safeZone;
+      const g = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r);
+      g.addColorStop(0, 'rgba(255, 252, 240, 0.36)');
+      g.addColorStop(0.7, 'rgba(130, 232, 180, 0.16)');
+      g.addColorStop(1, 'rgba(130, 232, 180, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = 'rgba(46, 178, 120, 0.58)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * 0.92, r * 0.66, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 村落名牌（置於安全圈下方草地，避免被攤檔與 NPC 名牌遮擋）
+      if (dist(this.player.x, this.player.y, cx, cy) < 680) {
+        const sy = Math.min(WORLD_H - 36, cy + r * 0.62 + 12);
+        ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        const txt = `✦ ${v.name} (安全區)`;
+        const tw = Math.max(120, ctx.measureText(txt).width + 20);
+        ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+        ctx.strokeStyle = '#36a374';
+        ctx.lineWidth = 1.6;
+        this._roundRect(ctx, cx - tw / 2, sy - 12, tw, 24, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#146642';
+        ctx.fillText(txt, cx, sy + 5);
+      }
+    }
+
+    // 2.5D 條紋帆布市集攤檔（裝備攤／雜貨舖）與暖金燈籠
+    for (const st of v.stalls || []) {
+      const sx = st.x;
+      const sy = st.y;
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 28, 48, 0.18)';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 12, 46, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 木柱
+      ctx.fillStyle = '#8a5d32';
+      ctx.fillRect(sx - 34, sy - 38, 6, 46);
+      ctx.fillRect(sx + 28, sy - 38, 6, 46);
+
+      // 貨架檯面
+      ctx.fillStyle = '#c48f55';
+      ctx.strokeStyle = '#633d16';
+      ctx.lineWidth = 1.6;
+      this._roundRect(ctx, sx - 38, sy - 8, 76, 18, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // 條紋遮陽棚
+      const stripeW = 16;
+      ctx.save();
+      this._roundRect(ctx, sx - 44, sy - 58, 88, 24, 6);
+      ctx.clip();
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = i % 2 === 0 ? st.color : '#fffaf0';
+        ctx.fillRect(sx - 44 + i * stripeW, sy - 58, stripeW, 24);
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#6e4914';
+      ctx.lineWidth = 1.6;
+      this._roundRect(ctx, sx - 44, sy - 58, 88, 24, 6);
+      ctx.stroke();
+
+      // 小燈籠微光
+      const lg = ctx.createRadialGradient(sx + 34, sy - 32, 1, sx + 34, sy - 32, 16);
+      lg.addColorStop(0, 'rgba(255, 224, 130, 0.9)');
+      lg.addColorStop(1, 'rgba(255, 200, 90, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(sx + 34, sy - 32, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -2779,7 +3320,6 @@ export class GameEngine {
     const mx = HERO_MONUMENT_POS.x;
     const my = HERO_MONUMENT_POS.y;
     ctx.save();
-    // 底座微光光環
     const pulse = 0.72 + Math.sin(this.time * 2.6) * 0.18;
     ctx.strokeStyle = `rgba(148, 224, 255, ${pulse * 0.72})`;
     ctx.lineWidth = 2.5;
@@ -2787,7 +3327,7 @@ export class GameEngine {
     ctx.ellipse(mx, my + 2, 42, 15, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(18, 28, 48, 0.34)';
+    ctx.fillStyle = 'rgba(18, 28, 48, 0.3)';
     ctx.beginPath();
     ctx.ellipse(mx, my + 2, 34, 11, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -2804,18 +3344,18 @@ export class GameEngine {
       ctx.fillRect(mx - 18, my - 88, 36, 88);
     }
 
-    // 深藍金邊高對比名牌置於碑底
-    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
+    // 半透明珍珠白金邊高對比名牌置於碑底
+    ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     const lw = 76;
-    ctx.fillStyle = 'rgba(14, 26, 54, 0.92)';
-    ctx.strokeStyle = '#e6c474';
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+    ctx.strokeStyle = '#cfa24f';
     ctx.lineWidth = 1.6;
-    this._roundRect(ctx, mx - lw / 2, my + 8, lw, 24, 8);
+    this._roundRect(ctx, mx - lw / 2, my + 8, lw, 23, 8);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#ffe694';
-    ctx.fillText('英雄碑', mx, my + 25);
+    ctx.fillStyle = '#8f5a08';
+    ctx.fillText('英雄碑', mx, my + 24);
     ctx.restore();
 
     // 草原石橋微弱指引（標示可以由呢度過河）
@@ -2849,7 +3389,6 @@ export class GameEngine {
     ctx.ellipse(0, 0, 44 * burstScale, 22 * burstScale, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 旋轉符文光點
     for (let i = 0; i < 6; i++) {
       const a = this.time * (isBursting ? 5.2 : 2.2) + (i * Math.PI * 2) / 6;
       const ox = Math.cos(a) * 44 * burstScale;
@@ -2860,10 +3399,10 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // 浮動傳送名稱（邊界 Clamp，距離螢幕左右邊緣至少保留 12px+）
+    // 浮動傳送名稱（半透明珍珠白＋香檳金邊＋深藍字，距離螢幕左右邊緣 >= 14px）
     const labelStr = `» ${portal.label}`;
-    ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
-    const lw = Math.max(118, ctx.measureText(labelStr).width + 26);
+    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
+    const lw = Math.max(110, ctx.measureText(labelStr).width + 24);
     const halfViewW = (this.viewW / 2) / this.cameraZoom;
     const padWorld = 14 / this.cameraZoom;
     const minWorldX = this.camera.x - halfViewW + lw / 2 + padWorld;
@@ -2871,15 +3410,15 @@ export class GameEngine {
     const clampedWorldX = minWorldX <= maxWorldX ? clamp(portal.x, minWorldX, maxWorldX) : portal.x;
     const lx = clampedWorldX - portal.x;
     const ly = -56 + Math.sin(this.time * 3.2) * 5;
-    ctx.fillStyle = 'rgba(14, 26, 54, 0.92)';
-    ctx.strokeStyle = '#e6c474';
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+    ctx.strokeStyle = '#cfa24f';
     ctx.lineWidth = 2;
-    this._roundRect(ctx, lx - lw / 2, ly - 16, lw, 30, 12);
+    this._roundRect(ctx, lx - lw / 2, ly - 15, lw, 28, 12);
     ctx.fill();
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#9be8ff';
-    ctx.fillText(labelStr, lx, ly + 5);
+    ctx.fillStyle = '#146aa8';
+    ctx.fillText(labelStr, lx, ly + 4);
     ctx.restore();
   }
 
@@ -3136,9 +3675,14 @@ export class GameEngine {
       }
     }
 
-    // 角色立繪（腳底置中對齊 + 攻擊突進）
+    // 角色立繪（腳底置中對齊 + 攻擊突進 + 換裝皮膚濾鏡／背飾／頭飾）
+    const skin = getSkinById(ch.skinId || 'classic');
     const lungeX = isSelf && ch.attackAnim > 0 ? ch.attackDirX * Math.sin((ch.attackAnim / 0.28) * Math.PI) * 16 : 0;
     const lungeY = isSelf && ch.attackAnim > 0 ? ch.attackDirY * Math.sin((ch.attackAnim / 0.28) * Math.PI) * 8 : 0;
+
+    if (skin.backFx && skin.backFx !== 'none') {
+      this._renderSkinBackFx(ctx, skin.backFx, ch.x + lungeX, ch.y - bounce + lungeY);
+    }
 
     if (img) {
       const iw = img.naturalWidth || img.width;
@@ -3147,35 +3691,145 @@ export class GameEngine {
       ctx.save();
       ctx.translate(ch.x + lungeX, ch.y - bounce + lungeY);
       ctx.scale((ch.facing >= 0 ? 1 : -1) * squashX, squashY);
-      if (isSelf && ch.hurtFlash > 0.2) ctx.filter = 'brightness(1.5)';
+      const hurtFilt = isSelf && ch.hurtFlash > 0.2 ? 'brightness(1.45) ' : '';
+      const skinFilt = skin.spriteFilter ? `${skin.spriteFilter} ` : '';
+      const combined = (hurtFilt + skinFilt).trim();
+      if (combined) ctx.filter = combined;
       ctx.drawImage(img, -drawW / 2, -drawH, drawW, drawH);
       ctx.restore();
     }
 
-    // 頭頂名牌與血條（高於帽尖 14px，絕不壓頭）
-    const labelY = ch.y - drawH - 18;
+    if (skin.headgear && skin.headgear !== 'none') {
+      this._renderSkinHeadgear(ctx, skin.headgear, ch.x + lungeX, ch.y - bounce - drawH + lungeY, ch.facing >= 0 ? 1 : -1);
+    }
+
+    // 頭頂名牌（半透明珍珠白＋香檳金邊＋深墨高對比文字）
+    const labelY = ch.y - drawH - (skin.headgear && skin.headgear !== 'none' ? 28 : 18);
     const enhTag = enhance > 0 ? ` +${enhance}` : '';
     const nameStr = `Lv.${ch.lv || 1} ${ch.name}${enhTag}`;
-    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
+    ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     const tw = Math.max(76, ctx.measureText(nameStr).width + 18);
-    ctx.fillStyle = 'rgba(14, 26, 54, 0.88)';
-    ctx.strokeStyle = isSelf && ch.awakened ? '#ffe866' : 'rgba(230, 196, 116, 0.65)';
-    ctx.lineWidth = 1.4;
-    this._roundRect(ctx, ch.x - tw / 2, labelY - 14, tw, 22, 8);
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.92)';
+    ctx.strokeStyle = isSelf && ch.awakened ? '#d99816' : '#cfa24f';
+    ctx.lineWidth = 1.6;
+    this._roundRect(ctx, ch.x - tw / 2, labelY - 14, tw, 22, 9);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = isSelf ? (ch.awakened ? '#ffe866' : '#ffffff') : '#9ce8ff';
+    ctx.fillStyle = isSelf ? (ch.awakened ? '#9c6309' : '#2a2135') : '#1472b8';
     ctx.fillText(nameStr, ch.x, labelY + 2);
 
     // 對話氣泡
     if (ch.chatText) {
-      this._renderSpeechBubble(ctx, ch.x, labelY - 26, ch.chatText, '#ffffff');
+      this._renderSpeechBubble(ctx, ch.x, labelY - 26, ch.chatText);
     }
     // 向量表情氣泡（零系統原生 Emoji）
     if (ch.emoteIcon) {
       this._renderVectorEmote(ctx, ch.emoteIcon, ch.x, labelY - (ch.chatText ? 70 : 38));
     }
+  }
+
+  _renderSkinBackFx(ctx, fxType, x, y) {
+    ctx.save();
+    ctx.translate(x, y - 48);
+    if (fxType === 'fairy_wings') {
+      const flap = Math.sin(this.time * 7) * 0.22;
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.scale(dir, 1);
+        ctx.rotate(-0.18 + flap);
+        const g = ctx.createRadialGradient(18, -4, 4, 22, -4, 34);
+        g.addColorStop(0, 'rgba(200, 255, 220, 0.85)');
+        g.addColorStop(1, 'rgba(110, 232, 168, 0.12)');
+        ctx.fillStyle = g;
+        ctx.strokeStyle = '#3da873';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(22, -6, 22, 11, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (fxType === 'holy_wings') {
+      this._renderFlappingWings(ctx, 0, 48, 0.88, false);
+    } else {
+      const col = fxType === 'sakura' ? '#ff9ec4'
+        : fxType === 'hearts' ? '#ff6b9a'
+          : fxType === 'bubbles' ? '#7ce8ff'
+            : fxType === 'stars' ? '#d4a6ff'
+              : '#ff8a4c';
+      for (let i = 0; i < 4; i++) {
+        const a = this.time * 2.2 + (i * Math.PI) / 2;
+        const ox = Math.cos(a) * 32;
+        const oy = Math.sin(a * 1.3) * 18;
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.78;
+        ctx.beginPath();
+        ctx.arc(ox, oy, fxType === 'bubbles' ? 4.4 : 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  _renderSkinHeadgear(ctx, gear, x, topY, facing) {
+    ctx.save();
+    ctx.translate(x, topY + 6);
+    ctx.scale(facing, 1);
+    if (gear === 'sakura_ribbon') {
+      ctx.fillStyle = '#ff99be';
+      ctx.strokeStyle = '#8f3058';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.ellipse(-7, 0, 7, 4.2, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(7, 0, 7, 4.2, 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffe694';
+      ctx.beginPath(); ctx.arc(0, 0, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (gear === 'cat_ears') {
+      ctx.fillStyle = '#5c4152';
+      ctx.strokeStyle = '#2d1c28';
+      ctx.lineWidth = 1.4;
+      for (const ex of [-11, 11]) {
+        ctx.beginPath(); ctx.moveTo(ex - 6, 4); ctx.lineTo(ex, -10); ctx.lineTo(ex + 6, 4); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffb5cc';
+        ctx.beginPath(); ctx.moveTo(ex - 3, 3); ctx.lineTo(ex, -5); ctx.lineTo(ex + 3, 3); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#5c4152';
+      }
+    } else if (gear === 'flower_wreath') {
+      ctx.strokeStyle = '#3b8c52';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(0, 2, 16, 5, 0, 0, Math.PI * 2); ctx.stroke();
+      for (const fx of [-10, -3, 4, 11]) {
+        ctx.fillStyle = fx % 2 === 0 ? '#ffe87a' : '#ffbad6';
+        ctx.beginPath(); ctx.arc(fx, 0, 3.2, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (gear === 'shell_crown') {
+      ctx.fillStyle = '#8be8ff';
+      ctx.strokeStyle = '#185c8a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-11, 4); ctx.lineTo(-9, -6); ctx.lineTo(-3, -1); ctx.lineTo(0, -10); ctx.lineTo(3, -1); ctx.lineTo(9, -6); ctx.lineTo(11, 4); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (gear === 'star_crown') {
+      ctx.fillStyle = '#c9a3ff';
+      ctx.strokeStyle = '#4e2680';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-12, 4); ctx.lineTo(-6, -5); ctx.lineTo(0, -12); ctx.lineTo(6, -5); ctx.lineTo(12, 4); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (gear === 'noble_horns') {
+      ctx.fillStyle = '#f28b5e';
+      ctx.strokeStyle = '#6e2014';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(-9, 3); ctx.quadraticCurveTo(-18, -8, -10, -13); ctx.quadraticCurveTo(-7, -6, -4, 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(9, 3); ctx.quadraticCurveTo(18, -8, 10, -13); ctx.quadraticCurveTo(7, -6, 4, 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (gear === 'angel_halo') {
+      ctx.strokeStyle = '#ffd94a';
+      ctx.lineWidth = 3.2;
+      ctx.shadowColor = '#ffe475';
+      ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.ellipse(0, -10 + Math.sin(this.time * 4) * 2, 16, 5.2, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
   }
 
   _renderPet(ctx) {
@@ -3245,20 +3899,20 @@ export class GameEngine {
 
     ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
-    ctx.strokeStyle = '#0e1a36';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(255, 253, 248, 0.96)';
+    ctx.lineWidth = 3.2;
     const lbl = `${p.pet?.name || '小翼'} Lv.${p.pet?.lv || 1}`;
     const ly = hasCrown ? -27 : -19;
     ctx.strokeText(lbl, 0, ly);
-    ctx.fillStyle = '#ffe599';
+    ctx.fillStyle = '#8f5a08';
     ctx.fillText(lbl, 0, ly);
     ctx.restore();
   }
 
   _renderNpc(ctx, npc) {
     const img = this.assets[npc.spriteKey];
-    const drawH = npc.id === 'blacksmith' ? 98 : 94;
-    ctx.fillStyle = 'rgba(18, 28, 48, 0.34)';
+    const drawH = npc.id === 'blacksmith' ? 98 : 92;
+    ctx.fillStyle = 'rgba(18, 28, 48, 0.3)';
     ctx.beginPath();
     ctx.ellipse(npc.x, npc.y, 26, 9, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -3267,47 +3921,70 @@ export class GameEngine {
       const iw = img.naturalWidth || img.width;
       const ih = img.naturalHeight || img.height;
       const drawW = (iw / ih) * drawH;
+      ctx.save();
+      if (npc.tintFilter) ctx.filter = npc.tintFilter;
       ctx.drawImage(img, npc.x - drawW / 2, npc.y - drawH, drawW, drawH);
+      ctx.restore();
     }
 
-    // NPC 距離裁剪：出城或離 NPC 太遠即隱藏名牌、標記與對話氣泡，杜絕螢幕邊緣切半露頭
-    if (this.player.x > 1300 || dist(this.player.x, this.player.y, npc.x, npc.y) > 520) {
+    // NPC 距離裁剪：天使城主線城外隱藏；所有地圖離 NPC > 520 隱藏名牌與氣泡
+    if (
+      (this.currentMapId === 'angel_city' && npc.x < 1265 && this.player.x > 1300)
+      || dist(this.player.x, this.player.y, npc.x, npc.y) > 520
+    ) {
       return;
     }
 
     const labelY = npc.y - drawH - 16;
-    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
+    ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
-    const nw = Math.max(82, ctx.measureText(npc.name).width + 20);
-    ctx.fillStyle = 'rgba(14, 26, 54, 0.92)';
-    ctx.strokeStyle = '#e6c474';
-    ctx.lineWidth = 1.5;
-    this._roundRect(ctx, npc.x - nw / 2, labelY - 14, nw, 23, 8);
+    const nw = Math.max(76, ctx.measureText(npc.name).width + 18);
+    ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+    ctx.strokeStyle = npc.role === 'equip_shop' ? '#cf9428' : npc.role === 'item_shop' ? '#2c9c74' : npc.role === 'quest_npc' ? '#1c86cc' : '#cfa24f';
+    ctx.lineWidth = 1.6;
+    this._roundRect(ctx, npc.x - nw / 2, labelY - 14, nw, 22, 8);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#ffe58f';
+    ctx.fillStyle = '#2a2135';
     ctx.fillText(npc.name, npc.x, labelY + 2);
+
+    // 商店小膠囊（裝備/道具/委託）
+    if (npc.badge) {
+      const bw = 42;
+      const bx = npc.x - bw / 2;
+      const by = labelY - 35;
+      ctx.fillStyle = npc.role === 'equip_shop' ? '#ffeab3' : npc.role === 'item_shop' ? '#c8f7de' : '#d2ecff';
+      ctx.strokeStyle = npc.role === 'equip_shop' ? '#b07814' : npc.role === 'item_shop' ? '#1f7a56' : '#146aa8';
+      ctx.lineWidth = 1.4;
+      this._roundRect(ctx, bx, by, bw, 18, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = npc.role === 'equip_shop' ? '#6e4502' : npc.role === 'item_shop' ? '#0e4f34' : '#0b4470';
+      ctx.font = 'bold 11px "Noto Sans TC", sans-serif';
+      ctx.fillText(npc.badge, npc.x, by + 13);
+    }
 
     // 任務或鐵匠標記（金色＝主線、天藍＝支線、橙＝衝裝）
     const marker = this.cb.getNpcMarker?.(npc.id);
     if (marker) {
       const isSide = marker.type === 'side_quest' || marker.type === 'side_turnin';
-      const floatY = labelY - 30 + Math.sin(this.time * 4.5) * 4;
-      ctx.fillStyle = isSide ? '#38c9ff' : marker.type === 'forge' ? '#ff9d3b' : '#ffe04b';
-      ctx.strokeStyle = isSide ? '#0a3a5e' : '#5a3204';
+      const floatY = labelY - (npc.badge ? 50 : 30) + Math.sin(this.time * 4.5) * 4;
+      ctx.fillStyle = isSide ? '#2ab3f5' : marker.type === 'forge' ? '#ff9d3b' : '#ffd845';
+      ctx.strokeStyle = isSide ? '#0a3a5e' : '#633804';
       ctx.lineWidth = 2;
-      const mw = marker.text.length > 1 ? 52 : 34;
-      this._roundRect(ctx, npc.x - mw / 2, floatY - 12, mw, 24, 10);
+      const mw = marker.text.length > 1 ? 52 : 32;
+      this._roundRect(ctx, npc.x - mw / 2, floatY - 12, mw, 23, 10);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = isSide ? '#ffffff' : '#261402';
-      ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
-      ctx.fillText(marker.text, npc.x, floatY + 5);
+      ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
+      ctx.fillText(marker.text, npc.x, floatY + 4);
     }
 
     const bub = this.npcBubbles[npc.id];
     if (bub?.text) {
-      this._renderSpeechBubble(ctx, npc.x, labelY - (marker ? 58 : 26), bub.text, '#fffaf0');
+      const bubOffset = (npc.badge ? 22 : 0) + (marker ? 58 : 26);
+      this._renderSpeechBubble(ctx, npc.x, labelY - bubOffset, bub.text);
     }
   }
 
@@ -3517,21 +4194,21 @@ export class GameEngine {
 
   _renderSpeechBubble(ctx, x, y, text, bg) {
     ctx.save();
-    ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
+    ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
     const halfViewW = (this.viewW / 2) / this.cameraZoom;
     const w = Math.min(280, Math.min(halfViewW * 1.88, Math.max(108, ctx.measureText(text).width + 24)));
     const minX = this.camera.x - halfViewW + w / 2 + 10;
     const maxX = this.camera.x + halfViewW - w / 2 - 10;
     const bx = clamp(x, Math.min(minX, maxX), Math.max(minX, maxX));
-    ctx.fillStyle = bg || '#ffffff';
-    ctx.strokeStyle = '#5a7ea8';
-    ctx.lineWidth = 2;
-    this._roundRect(ctx, bx - w / 2, y - 28, w, 32, 13);
+    ctx.fillStyle = bg || 'rgba(255, 253, 248, 0.94)';
+    ctx.strokeStyle = '#cfa24f';
+    ctx.lineWidth = 1.8;
+    this._roundRect(ctx, bx - w / 2, y - 28, w, 31, 12);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#1e2c48';
+    ctx.fillStyle = '#2a2135';
     ctx.textAlign = 'center';
-    ctx.fillText(text, bx, y - 6, w - 18);
+    ctx.fillText(text, bx, y - 7, w - 18);
     ctx.restore();
   }
 

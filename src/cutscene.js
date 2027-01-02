@@ -34,6 +34,9 @@ export class CutsceneEngine {
       blacksmith: createPortraitDataUrl(assets.npc_blacksmith, 'cut_blacksmith'),
       xiaoyi: createPortraitDataUrl(assets.mob_slime, 'cut_xiaoyi'),
       angel_king: createPortraitDataUrl(assets.mob_angel_king, 'cut_angel_king'),
+      npc_merchant_equip: createPortraitDataUrl(assets.npc_merchant_equip, 'cut_equip_shop'),
+      npc_merchant_item: createPortraitDataUrl(assets.npc_merchant_item, 'cut_item_shop'),
+      npc_quest_ranger: createPortraitDataUrl(assets.npc_quest_ranger, 'cut_quest_ranger'),
     };
     this.cgUrls = {};
     for (const cg of CG_CATALOG) {

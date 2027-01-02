@@ -19,6 +19,9 @@ export const ASSET_PATHS = {
   char_mage: '/assets/char_mage.png',
   char_gunner: '/assets/char_gunner.png',
   npc_blacksmith: '/assets/npc_blacksmith.png',
+  npc_merchant_equip: '/assets/npc_merchant_equip.png',
+  npc_merchant_item: '/assets/npc_merchant_item.png',
+  npc_quest_ranger: '/assets/npc_quest_ranger.png',
   // 12 專屬怪物 + 世界王
   mob_slime: '/assets/mob_slime.png',
   mob_rabbit: '/assets/mob_rabbit.png',
@@ -51,52 +54,108 @@ export const CG_CATALOG = [
   { id: 'cg_seraphim_awakening', assetKey: 'cg_seraphim_awakening', chapter: '終章', title: '黃金熾天使的覺醒', unlockHint: '討伐祭風聖光祭壇 Lv.60 波利王' },
 ];
 
-// 自製日系幻想風發光 SVG 圖示庫（全面取代系統原生 Emoji）
+// 自製日系幻想風 SVG 圖示庫（V3.0 深金／靛墨描邊，於半透明珍珠白底色高對比清晰銳利）
 export const SVG_ICONS = {
-  map: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" fill="#63b3ed" fill-opacity=".35" stroke="#ffe599" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="#ffe599" stroke-width="1.6"/><circle cx="12" cy="11" r="2" fill="#ffd84d"/></svg>`,
-  menu: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none"><rect x="4" y="5" width="16" height="2.4" rx="1.2" fill="#fff4d1"/><rect x="4" y="10.8" width="16" height="2.4" rx="1.2" fill="#ffd86e"/><rect x="4" y="16.6" width="16" height="2.4" rx="1.2" fill="#fff4d1"/></svg>`,
-  sword: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M19 3l2 2-9.5 9.5-2-2L19 3z" fill="#d9f5ff" stroke="#ffe48f" stroke-width="1.4"/><path d="M7 11l6 6M5 17l2 2M4 20l3-3" stroke="#f5c65c" stroke-width="2" stroke-linecap="round"/></svg>`,
-  skill1: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 2l2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6L12 2z" fill="#8ceeff" stroke="#fff7d6" stroke-width="1.4"/></svg>`,
-  skill2: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="7" fill="#ffd86e" fill-opacity=".35" stroke="#ffe999" stroke-width="1.8"/><path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18" stroke="#c8f4ff" stroke-width="1.5" stroke-linecap="round"/></svg>`,
-  skill3: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 2l3 7h7l-5.5 4.2 2 7L12 16l-6.5 4.2 2-7L2 9h7l3-7z" fill="#ffe16d" stroke="#fff8db" stroke-width="1.4"/></svg>`,
-  potion: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M9 3h6v3l4 8a5 5 0 01-4.5 7h-5A5 5 0 015 14l4-8V3z" fill="#ff5e7e" fill-opacity=".85" stroke="#fff0d1" stroke-width="1.6"/><path d="M8.5 3h7" stroke="#ffd86e" stroke-width="2" stroke-linecap="round"/><circle cx="10.5" cy="14" r="1.6" fill="#ffd9e2"/></svg>`,
-  bluePot: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M9 3h6v3l4 8a5 5 0 01-4.5 7h-5A5 5 0 015 14l4-8V3z" fill="#46b5ff" fill-opacity=".9" stroke="#fff0d1" stroke-width="1.5"/></svg>`,
-  auto: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 12a8 8 0 0114-5.3L20 4v5h-5l1.9-1.9A6 6 0 1018 12" stroke="#ffe48f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="#7beeff"/></svg>`,
-  bag: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M7 9V7a5 5 0 0110 0v2" stroke="#ffe48f" stroke-width="1.9" stroke-linecap="round"/><rect x="4" y="9" width="16" height="11" rx="3.2" fill="#e6a94c" fill-opacity=".75" stroke="#fff3c9" stroke-width="1.6"/><path d="M9 13h6" stroke="#fff8d6" stroke-width="1.8" stroke-linecap="round"/></svg>`,
-  forge: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 8h10l3 3-3 2H7l-3-5z" fill="#ffe18c" stroke="#fff8d6" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 13l-3 7" stroke="#ffd86e" stroke-width="2.4" stroke-linecap="round"/><path d="M18 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2z" fill="#ff9f5a"/></svg>`,
-  chat: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M4 6a3 3 0 013-3h10a3 3 0 013 3v7a3 3 0 01-3 3h-6l-4.5 3.5V16H7a3 3 0 01-3-3V6z" fill="#70c8ff" fill-opacity=".35" stroke="#ffe9a6" stroke-width="1.7"/></svg>`,
-  lock: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none"><rect x="6" y="10" width="12" height="10" rx="2.5" fill="#2c3e66" stroke="#ffe185" stroke-width="1.8"/><path d="M8.5 10V7.5a3.5 3.5 0 017 0V10" stroke="#ffe185" stroke-width="1.8"/></svg>`,
-  seal: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><circle cx="12" cy="12" r="8.5" fill="#ffd866" fill-opacity=".28" stroke="#ffe17d" stroke-width="1.8"/><path d="M12 5l2.2 4.8L19 12l-4.8 2.2L12 19l-2.2-4.8L5 12l4.8-2.2L12 5z" fill="#fff1a6"/></svg>`,
-  gold: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="9" fill="#f5bd42" stroke="#fff3be" stroke-width="1.8"/><path d="M12 7v10M9 10h6M9 14h6" stroke="#6b3d04" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-  stone: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><polygon points="12,3 20,9 17,20 7,20 4,9" fill="#70d6ff" stroke="#e8fbff" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
-  scroll: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><rect x="5" y="4" width="14" height="16" rx="2.5" fill="#d9a6ff" stroke="#fff3ff" stroke-width="1.5"/><path d="M8 9h8M8 13h8M8 17h5" stroke="#4f1c7a" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-  tower: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8 21V9l4-6 4 6v12H8z" fill="#a2d9ff" fill-opacity=".45" stroke="#ffe492" stroke-width="1.7"/><path d="M5 21h14M10 13h4M11 17h2" stroke="#ffe492" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-  pet: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><ellipse cx="12" cy="14" rx="7" ry="6" fill="#fff7fa" stroke="#e8c36c" stroke-width="1.5"/><path d="M5 11C2 9 2 6 5 7M19 11c3-2 3-5 0-4" stroke="#ffe38a" stroke-width="1.8" stroke-linecap="round"/><circle cx="9.6" cy="14" r="1.2" fill="#2d2036"/><circle cx="14.4" cy="14" r="1.2" fill="#2d2036"/></svg>`,
-  book: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 5.5A2.5 2.5 0 016.5 3H12v17H6.5A2.5 2.5 0 004 22.5v-17zM20 5.5A2.5 2.5 0 0017.5 3H12v17h5.5a2.5 2.5 0 012.5 2.5v-17z" fill="#9bcfff" fill-opacity=".4" stroke="#ffe492" stroke-width="1.6"/></svg>`,
-  album: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="#5e9be8" fill-opacity=".35" stroke="#ffe599" stroke-width="1.7"/><circle cx="8.5" cy="9.5" r="2" fill="#ffe47d"/><path d="M4 17l5-5 4 4 3-3 4 4" stroke="#d9f5ff" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
-  bounty: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="4" y="3" width="16" height="18" rx="2.5" fill="#ffd97a" fill-opacity=".35" stroke="#ffe7a3" stroke-width="1.7"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#fff6d4" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-  trophy: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M7 4h10v5a5 5 0 01-10 0V4zM12 14v5M8 20h8" stroke="#ffe48f" stroke-width="1.8" stroke-linecap="round"/><path d="M7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3" stroke="#ffe48f" stroke-width="1.6"/></svg>`,
-  soundOn: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M5 9h4l5-4v14l-5-4H5V9z" fill="#ffe599" fill-opacity=".7" stroke="#fff8de" stroke-width="1.5"/><path d="M17 9.5a4 4 0 010 5M19.5 7a7.5 7.5 0 010 10" stroke="#9ceeff" stroke-width="1.8" stroke-linecap="round"/></svg>`,
-  soundOff: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M5 9h4l5-4v14l-5-4H5V9z" fill="#9fb0c9" stroke="#e2eaf5" stroke-width="1.5"/><path d="M17 9l5 6M22 9l-5 6" stroke="#ff7c8f" stroke-width="2" stroke-linecap="round"/></svg>`,
-  users: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="9" cy="8.5" r="3.5" stroke="#ffe599" stroke-width="1.7"/><circle cx="16.5" cy="9.5" r="2.8" stroke="#9ceeff" stroke-width="1.6"/><path d="M3 19a6 6 0 0112 0M15 19a4.5 4.5 0 016-4.2" stroke="#ffe599" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-  reset: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 12a8 8 0 1114.6 4.5M4 12V7m0 5h5" stroke="#ff9db0" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  wing: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M3 17c2-7 8-12 18-13-1 5-4 8-8 9 3 1 5 2 6 4-5 1-10 0-16 0z" fill="#fff4bd" stroke="#f0b648" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
-  target: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="8" stroke="#ffe27d" stroke-width="1.8"/><circle cx="12" cy="12" r="3.5" fill="#7beeff"/></svg>`,
-  skull: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 3a7 7 0 00-5 12v3a1 1 0 001 1h8a1 1 0 001-1v-3a7 7 0 00-5-12z" fill="#ff7382" fill-opacity=".8" stroke="#fff3f5" stroke-width="1.5"/><circle cx="9.5" cy="11" r="1.4" fill="#fff"/><circle cx="14.5" cy="11" r="1.4" fill="#fff"/></svg>`,
-  bolt: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="#ffe066" stroke="#fff7d1" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
-  sparkle: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2z" fill="#ffe580" stroke="#fffbe6" stroke-width="1.2"/></svg>`,
-  crown: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 18L5 7l5 4 2-6 2 6 5-4 2 11H3z" fill="#ffd95c" stroke="#fff5cc" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
-  megaphone: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="M4 11v2h3l6 4V7L7 11H4zm12-2a4 4 0 010 6" stroke="#fff4c4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  heart: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 20s-7-4.5-8.5-9A4.8 4.8 0 0112 6.8 4.8 4.8 0 0120.5 11C19 15.5 12 20 12 20z" fill="#ff7aa2" stroke="#fff2f6" stroke-width="1.5"/></svg>`,
-  sweat: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 3s6.5 7 6.5 11.5a6.5 6.5 0 01-13 0C5.5 10 12 3 12 3z" fill="#70d2ff" stroke="#f0fbff" stroke-width="1.5"/><path d="M9.5 14a2.5 2.5 0 002 2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-  anger: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M6 6l4 4m8-4l-4 4M6 18l4-4m8 4l-4-4" stroke="#ff6b7a" stroke-width="2.6" stroke-linecap="round"/></svg>`,
-  music: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M9 17V6l10-2v11" stroke="#ffe58c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="17.5" r="2.8" fill="#7ce8ff"/><circle cx="17" cy="15.5" r="2.8" fill="#7ce8ff"/></svg>`,
-  question: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8.5 9a3.5 3.5 0 116 2.5c-1.5 1-2.5 1.7-2.5 3.5" stroke="#ffe58f" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.6" fill="#fff5cc"/></svg>`,
-  emoBang: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 4v10" stroke="#ffe46b" stroke-width="3.2" stroke-linecap="round"/><circle cx="12" cy="19" r="2" fill="#fff5c4"/></svg>`,
-  emoGlasses: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="7" stroke="#e8faff" stroke-width="2" fill="#8ad8ff" fill-opacity=".35"/><path d="M7 9l10 6M12 3l1.2 3.2L16 7l-2.8.8L12 11l-1.2-3.2L8 7l2.8-.8L12 3z" fill="#fffbe6"/></svg>`,
-  questScroll: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M6 4h11a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2z" fill="#3bbcff" fill-opacity=".35" stroke="#ffe599" stroke-width="1.7"/><path d="M8 9h7M8 13h7M8 16.5h4.5" stroke="#e0f7ff" stroke-width="1.7" stroke-linecap="round"/><circle cx="17.5" cy="17.5" r="3" fill="#45dcff" stroke="#fff7d6" stroke-width="1.2"/></svg>`,
-  petSilhouette: `<svg viewBox="0 0 24 20" width="20" height="16" fill="none"><path d="M5 10C1.5 8 1.5 4.5 5.5 6M19 10c3.5-2 3.5-5.5-.5-4" stroke="#7ea8d8" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="12" cy="11.5" rx="6.8" ry="5.6" fill="#23375a" stroke="#7aa4d6" stroke-width="1.4"/><circle cx="9.8" cy="11.2" r="1" fill="#7ecbff" fill-opacity=".6"/><circle cx="14.2" cy="11.2" r="1" fill="#7ecbff" fill-opacity=".6"/></svg>`,
+  map: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" fill="#bfe6ff" stroke="#8f6012" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="#9e6d18" stroke-width="1.5"/><circle cx="12" cy="11" r="2.2" fill="#e69e1e" stroke="#663c04" stroke-width="1"/></svg>`,
+  menu: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none"><rect x="4" y="5" width="16" height="2.6" rx="1.3" fill="#463554"/><rect x="4" y="10.7" width="16" height="2.6" rx="1.3" fill="#b87e1b"/><rect x="4" y="16.4" width="16" height="2.6" rx="1.3" fill="#463554"/></svg>`,
+  sword: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M19 3l2 2-9.5 9.5-2-2L19 3z" fill="#b9e6ff" stroke="#2c568a" stroke-width="1.5"/><path d="M7 11l6 6M5 17l2 2M4 20l3-3" stroke="#9e6610" stroke-width="2.1" stroke-linecap="round"/></svg>`,
+  skill1: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 2l2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6L12 2z" fill="#4ec8ff" stroke="#1b5891" stroke-width="1.5"/></svg>`,
+  skill2: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="7" fill="#ffe285" fill-opacity=".65" stroke="#9c650e" stroke-width="1.8"/><path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18" stroke="#2c5c94" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  skill3: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 2l3 7h7l-5.5 4.2 2 7L12 16l-6.5 4.2 2-7L2 9h7l3-7z" fill="#f7be2d" stroke="#854f06" stroke-width="1.5"/></svg>`,
+  potion: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M9 3h6v3l4 8a5 5 0 01-4.5 7h-5A5 5 0 015 14l4-8V3z" fill="#f25777" stroke="#7d2238" stroke-width="1.6"/><path d="M8.5 3h7" stroke="#9c6812" stroke-width="2" stroke-linecap="round"/><circle cx="10.5" cy="14" r="1.8" fill="#ffe8ee"/></svg>`,
+  bluePot: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M9 3h6v3l4 8a5 5 0 01-4.5 7h-5A5 5 0 015 14l4-8V3z" fill="#3da5f5" stroke="#184d85" stroke-width="1.6"/><path d="M8.5 3h7" stroke="#9c6812" stroke-width="2" stroke-linecap="round"/><circle cx="10.5" cy="14" r="1.6" fill="#e6f6ff"/></svg>`,
+  auto: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 12a8 8 0 0114-5.3L20 4v5h-5l1.9-1.9A6 6 0 1018 12" stroke="#9c6610" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="#2aa8eb" stroke="#144d7a" stroke-width="1"/></svg>`,
+  bag: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M7 9V7a5 5 0 0110 0v2" stroke="#7d4f0f" stroke-width="2" stroke-linecap="round"/><rect x="4" y="9" width="16" height="11" rx="3.2" fill="#e8ab4f" stroke="#78480a" stroke-width="1.6"/><path d="M9 13h6" stroke="#fff6db" stroke-width="2" stroke-linecap="round"/></svg>`,
+  forge: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 8h10l3 3-3 2H7l-3-5z" fill="#f2b84b" stroke="#6e4107" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 13l-3 7" stroke="#7a4c11" stroke-width="2.6" stroke-linecap="round"/><path d="M18 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2z" fill="#e86f2c"/></svg>`,
+  chat: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M4 6a3 3 0 013-3h10a3 3 0 013 3v7a3 3 0 01-3 3h-6l-4.5 3.5V16H7a3 3 0 01-3-3V6z" fill="#c9ebff" stroke="#2c5c94" stroke-width="1.7"/></svg>`,
+  lock: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none"><rect x="6" y="10" width="12" height="10" rx="2.5" fill="#e5d9c3" stroke="#7a5315" stroke-width="1.8"/><path d="M8.5 10V7.5a3.5 3.5 0 017 0V10" stroke="#7a5315" stroke-width="1.8"/></svg>`,
+  seal: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><circle cx="12" cy="12" r="8.5" fill="#ffe899" stroke="#9e660c" stroke-width="1.8"/><path d="M12 5l2.2 4.8L19 12l-4.8 2.2L12 19l-2.2-4.8L5 12l4.8-2.2L12 5z" fill="#fff8d6" stroke="#b07414" stroke-width=".9"/></svg>`,
+  gold: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="9" fill="#f5bd42" stroke="#854f06" stroke-width="1.7"/><path d="M12 7v10M9 10h6M9 14h6" stroke="#6b3d04" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  stone: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><polygon points="12,3 20,9 17,20 7,20 4,9" fill="#52c5ff" stroke="#18548a" stroke-width="1.7" stroke-linejoin="round"/></svg>`,
+  scroll: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><rect x="5" y="4" width="14" height="16" rx="2.5" fill="#d9a6ff" stroke="#5d288a" stroke-width="1.6"/><path d="M8 9h8M8 13h8M8 17h5" stroke="#4f1c7a" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  tower: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8 21V9l4-6 4 6v12H8z" fill="#c9e8ff" stroke="#8c5f14" stroke-width="1.7"/><path d="M5 21h14M10 13h4M11 17h2" stroke="#8c5f14" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  pet: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><ellipse cx="12" cy="14" rx="7" ry="6" fill="#fff8fc" stroke="#8c641f" stroke-width="1.6"/><path d="M5 11C2 9 2 6 5 7M19 11c3-2 3-5 0-4" stroke="#d4931d" stroke-width="1.9" stroke-linecap="round"/><circle cx="9.6" cy="14" r="1.3" fill="#2d2036"/><circle cx="14.4" cy="14" r="1.3" fill="#2d2036"/></svg>`,
+  book: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 5.5A2.5 2.5 0 016.5 3H12v17H6.5A2.5 2.5 0 004 22.5v-17zM20 5.5A2.5 2.5 0 0017.5 3H12v17h5.5a2.5 2.5 0 012.5 2.5v-17z" fill="#cbe7ff" stroke="#365c8f" stroke-width="1.6"/></svg>`,
+  album: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="#d9eeff" stroke="#8f6012" stroke-width="1.7"/><circle cx="8.5" cy="9.5" r="2" fill="#e69e1e"/><path d="M4 17l5-5 4 4 3-3 4 4" stroke="#2f669e" stroke-width="1.7" stroke-linejoin="round"/></svg>`,
+  bounty: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><rect x="4" y="3" width="16" height="18" rx="2.5" fill="#ffecb8" stroke="#8f5d10" stroke-width="1.7"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#7d4f0f" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  trophy: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M7 4h10v5a5 5 0 01-10 0V4zM12 14v5M8 20h8" fill="#ffe184" fill-opacity=".45" stroke="#8f5d10" stroke-width="1.8" stroke-linecap="round"/><path d="M7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3" stroke="#8f5d10" stroke-width="1.6"/></svg>`,
+  soundOn: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M5 9h4l5-4v14l-5-4H5V9z" fill="#f7cf6c" stroke="#7a4e0c" stroke-width="1.6"/><path d="M17 9.5a4 4 0 010 5M19.5 7a7.5 7.5 0 010 10" stroke="#1b74b8" stroke-width="1.9" stroke-linecap="round"/></svg>`,
+  soundOff: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M5 9h4l5-4v14l-5-4H5V9z" fill="#cbd3e0" stroke="#535d70" stroke-width="1.6"/><path d="M17 9l5 6M22 9l-5 6" stroke="#d93b52" stroke-width="2.1" stroke-linecap="round"/></svg>`,
+  users: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="9" cy="8.5" r="3.5" stroke="#8f5d10" stroke-width="1.8"/><circle cx="16.5" cy="9.5" r="2.8" stroke="#1b74b8" stroke-width="1.7"/><path d="M3 19a6 6 0 0112 0M15 19a4.5 4.5 0 016-4.2" stroke="#8f5d10" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  reset: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 12a8 8 0 1114.6 4.5M4 12V7m0 5h5" stroke="#c7324e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  wing: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M3 17c2-7 8-12 18-13-1 5-4 8-8 9 3 1 5 2 6 4-5 1-10 0-16 0z" fill="#ffe794" stroke="#96610c" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
+  target: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="8" stroke="#9c6610" stroke-width="1.8"/><circle cx="12" cy="12" r="3.5" fill="#1b89d4"/></svg>`,
+  skull: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 3a7 7 0 00-5 12v3a1 1 0 001 1h8a1 1 0 001-1v-3a7 7 0 00-5-12z" fill="#f5697c" stroke="#781d2c" stroke-width="1.5"/><circle cx="9.5" cy="11" r="1.4" fill="#fff"/><circle cx="14.5" cy="11" r="1.4" fill="#fff"/></svg>`,
+  bolt: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="#f5be2a" stroke="#854f06" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  sparkle: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2z" fill="#f5c236" stroke="#8c580a" stroke-width="1.3"/></svg>`,
+  crown: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 18L5 7l5 4 2-6 2 6 5-4 2 11H3z" fill="#f7c844" stroke="#854f06" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
+  megaphone: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="M4 11v2h3l6 4V7L7 11H4zm12-2a4 4 0 010 6" stroke="#8c3214" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  heart: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 20s-7-4.5-8.5-9A4.8 4.8 0 0112 6.8 4.8 4.8 0 0120.5 11C19 15.5 12 20 12 20z" fill="#f26690" stroke="#8a1d42" stroke-width="1.5"/></svg>`,
+  sweat: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 3s6.5 7 6.5 11.5a6.5 6.5 0 01-13 0C5.5 10 12 3 12 3z" fill="#50bfff" stroke="#18548a" stroke-width="1.5"/><path d="M9.5 14a2.5 2.5 0 002 2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  anger: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M6 6l4 4m8-4l-4 4M6 18l4-4m8 4l-4-4" stroke="#e03b52" stroke-width="2.6" stroke-linecap="round"/></svg>`,
+  music: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M9 17V6l10-2v11" stroke="#8c580a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="17.5" r="2.8" fill="#2d9de6"/><circle cx="17" cy="15.5" r="2.8" fill="#2d9de6"/></svg>`,
+  question: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8.5 9a3.5 3.5 0 116 2.5c-1.5 1-2.5 1.7-2.5 3.5" stroke="#9e630c" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.8" fill="#9e630c"/></svg>`,
+  emoBang: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 4v10" stroke="#cf7f0a" stroke-width="3.2" stroke-linecap="round"/><circle cx="12" cy="19" r="2.1" fill="#cf7f0a"/></svg>`,
+  emoGlasses: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="7" stroke="#2c5c94" stroke-width="2" fill="#bfe6ff" fill-opacity=".55"/><path d="M7 9l10 6M12 3l1.2 3.2L16 7l-2.8.8L12 11l-1.2-3.2L8 7l2.8-.8L12 3z" fill="#e69e1e"/></svg>`,
+  questScroll: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M6 4h11a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2z" fill="#d9f2ff" stroke="#186da8" stroke-width="1.7"/><path d="M8 9h7M8 13h7M8 16.5h4.5" stroke="#14588a" stroke-width="1.7" stroke-linecap="round"/><circle cx="17.5" cy="17.5" r="3" fill="#2cb9f5" stroke="#0d4a75" stroke-width="1.2"/></svg>`,
+  petSilhouette: `<svg viewBox="0 0 24 20" width="20" height="16" fill="none"><path d="M5 10C1.5 8 1.5 4.5 5.5 6M19 10c3.5-2 3.5-5.5-.5-4" stroke="#6f7c94" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="12" cy="11.5" rx="6.8" ry="5.6" fill="#d9e4f5" stroke="#536687" stroke-width="1.4"/><circle cx="9.8" cy="11.2" r="1.1" fill="#465c80"/><circle cx="14.2" cy="11.2" r="1.1" fill="#465c80"/></svg>`,
+  wardrobe: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M12 4a2 2 0 112 2c0 1-2 1.2-2 2.5L4.5 14a1.5 1.5 0 001 2.6h13a1.5 1.5 0 001-2.6L12 8.5" stroke="#9e3d72" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 16.6l-1 4.4h11l-1-4.4" fill="#ffc2dd" fill-opacity=".65" stroke="#9e3d72" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
+  shopEquip: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M12 3l8 3v6c0 5-3.4 8-8 9-4.6-1-8-4-8-9V6l8-3z" fill="#ffe7ab" stroke="#8f5d10" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 7v10M8.5 11.5h7" stroke="#9e6610" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  shopItem: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none"><path d="M8 8V6a4 4 0 018 0v2" stroke="#1e7a56" stroke-width="1.8" stroke-linecap="round"/><rect x="4" y="8" width="16" height="12" rx="3" fill="#bff2d8" stroke="#1e7a56" stroke-width="1.6"/><circle cx="10" cy="14" r="2.2" fill="#f25777"/><circle cx="14.5" cy="14" r="2" fill="#3da5f5"/></svg>`,
+  questPin: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 2a7 7 0 017 7c0 5-7 13-7 13S5 14 5 9a7 7 0 017-7z" fill="#38c9ff" stroke="#104e7a" stroke-width="1.7"/><path d="M12 6v5M12 13.5v.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  minimapWorld: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="8.5" fill="#d9f0ff" stroke="#1c6da8" stroke-width="1.6"/><path d="M4 12h16M12 3.5c2.6 2.8 2.6 14.2 0 17M12 3.5c-2.6 2.8-2.6 14.2 0 17" stroke="#1c6da8" stroke-width="1.3"/></svg>`,
 };
+
+// 格仔背囊與商店專用高飽和 SVG 物件圖示
+export const ITEM_ICONS = {
+  wpn_sword: `<svg viewBox="0 0 36 36" fill="none"><path d="M28 5l3 3-15 15-3-3L28 5z" fill="#d9f2ff" stroke="#234e80" stroke-width="2"/><path d="M10 18l8 8M7 25l4 4M5 30l4-4" stroke="#9e620c" stroke-width="2.8" stroke-linecap="round"/><circle cx="14" cy="22" r="2" fill="#ffd954"/></svg>`,
+  wpn_spear: `<svg viewBox="0 0 36 36" fill="none"><path d="M7 29L24 12" stroke="#8f5a18" stroke-width="3" stroke-linecap="round"/><path d="M22 14l9-9-3 12-6-3z" fill="#7ae8ff" stroke="#194d78" stroke-width="1.8" stroke-linejoin="round"/><path d="M19 11l6 6" stroke="#e6a92e" stroke-width="2.4" stroke-linecap="round"/></svg>`,
+  wpn_staff: `<svg viewBox="0 0 36 36" fill="none"><path d="M8 30L23 13" stroke="#7d4c1c" stroke-width="3" stroke-linecap="round"/><circle cx="25" cy="10" r="6" fill="#75e3ff" stroke="#1c4f8a" stroke-width="1.8"/><path d="M25 5l1.5 3.5L30 10l-3.5 1.5L25 15l-1.5-3.5L20 10l3.5-1.5L25 5z" fill="#fff"/></svg>`,
+  wpn_gun: `<svg viewBox="0 0 36 36" fill="none"><rect x="11" y="12" width="19" height="6" rx="2" fill="#dce7f5" stroke="#2c4466" stroke-width="2"/><circle cx="16" cy="19" r="4" fill="#b0c2db" stroke="#2c4466" stroke-width="1.8"/><path d="M11 17l-4 11h5l3-8" fill="#8f5b29" stroke="#47280a" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+  wpn_rapier: `<svg viewBox="0 0 36 36" fill="none"><path d="M12 24L30 6" stroke="#e6f2ff" stroke-width="2.6" stroke-linecap="round"/><path d="M12 24L30 6" stroke="#31527d" stroke-width="1.2"/><path d="M7 22a6 6 0 008 8" stroke="#c98e1e" stroke-width="2.8" stroke-linecap="round"/><path d="M10 26l-4 4" stroke="#7d4c10" stroke-width="3" stroke-linecap="round"/></svg>`,
+  arm_plate: `<svg viewBox="0 0 36 36" fill="none"><path d="M10 7l8-3 8 3 4 6-4 3-2-3v17H12V13l-2 3-4-3 4-6z" fill="#dcecff" stroke="#294e7a" stroke-width="2" stroke-linejoin="round"/><path d="M18 10v16M13 15h10" stroke="#c98e1e" stroke-width="2" stroke-linecap="round"/></svg>`,
+  arm_robe: `<svg viewBox="0 0 36 36" fill="none"><path d="M12 6l6 3 6-3 5 9-4 2-1 13H12L11 17l-4-2 5-9z" fill="#b5dbff" stroke="#224c85" stroke-width="2" stroke-linejoin="round"/><path d="M15 9l3 9 3-9" stroke="#ffd954" stroke-width="2"/></svg>`,
+  arm_dress: `<svg viewBox="0 0 36 36" fill="none"><path d="M13 7h10l2 9 6 13H5l6-13 2-9z" fill="#ffc4dc" stroke="#852852" stroke-width="2" stroke-linejoin="round"/><path d="M13 16h10M18 7v9" stroke="#fff6fa" stroke-width="2.2"/></svg>`,
+  arm_cloak: `<svg viewBox="0 0 36 36" fill="none"><path d="M12 7c2 3 10 3 12 0l6 22c-6 2-18 2-24 0l6-22z" fill="#9ee6c3" stroke="#1e6e4a" stroke-width="2" stroke-linejoin="round"/><circle cx="18" cy="11" r="2.6" fill="#ffd954" stroke="#7d4f0a" stroke-width="1.4"/></svg>`,
+  acc_amulet: `<svg viewBox="0 0 36 36" fill="none"><path d="M12 6c0 5 12 5 12 0" stroke="#a67216" stroke-width="2"/><polygon points="18,11 26,20 18,30 10,20" fill="#7be8ff" stroke="#16568a" stroke-width="2"/><polygon points="18,15 22,20 18,25 14,20" fill="#fff"/></svg>`,
+  acc_ring: `<svg viewBox="0 0 36 36" fill="none"><circle cx="18" cy="21" r="8.5" stroke="#c98e1c" stroke-width="4" fill="none"/><polygon points="18,6 23,12 18,16 13,12" fill="#f779a8" stroke="#7d1f46" stroke-width="1.6"/></svg>`,
+  acc_necklace: `<svg viewBox="0 0 36 36" fill="none"><path d="M8 9c0 12 20 12 20 0" stroke="#b88116" stroke-width="2.2" fill="none"/><circle cx="18" cy="23" r="6" fill="#ffe175" stroke="#854f06" stroke-width="2"/><circle cx="18" cy="23" r="2.5" fill="#fff"/></svg>`,
+  acc_badge: `<svg viewBox="0 0 36 36" fill="none"><path d="M18 4l4 8 8 1-6 6 2 9-8-4-8 4 2-9-6-6 8-1 4-8z" fill="#d9a6ff" stroke="#5b2887" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  item_redpot: `<svg viewBox="0 0 36 36" fill="none"><path d="M14 5h8v5l6 12a7 7 0 01-6.2 10h-7.6A7 7 0 018 22l6-12V5z" fill="#f25777" stroke="#751d32" stroke-width="2"/><rect x="13" y="4" width="10" height="3.5" rx="1.5" fill="#d9a34c" stroke="#6e4207" stroke-width="1.4"/><circle cx="15.5" cy="22" r="2.4" fill="#ffe3eb"/></svg>`,
+  item_bluepot: `<svg viewBox="0 0 36 36" fill="none"><path d="M14 5h8v5l6 12a7 7 0 01-6.2 10h-7.6A7 7 0 018 22l6-12V5z" fill="#3da5f5" stroke="#16477a" stroke-width="2"/><rect x="13" y="4" width="10" height="3.5" rx="1.5" fill="#d9a34c" stroke="#6e4207" stroke-width="1.4"/><circle cx="15.5" cy="22" r="2.4" fill="#e6f5ff"/></svg>`,
+  item_stone: `<svg viewBox="0 0 36 36" fill="none"><polygon points="18,4 30,13 25,31 11,31 6,13" fill="#5cc8ff" stroke="#16528a" stroke-width="2.1" stroke-linejoin="round"/><polygon points="18,9 24,14 21,25 15,25 12,14" fill="#d6f5ff"/></svg>`,
+  item_scroll: `<svg viewBox="0 0 36 36" fill="none"><rect x="7" y="5" width="22" height="26" rx="4" fill="#e2baff" stroke="#5d288a" stroke-width="2"/><path d="M12 13h12M12 19h12M12 25h7" stroke="#4f1c7a" stroke-width="2.2" stroke-linecap="round"/><circle cx="24" cy="25" r="3" fill="#ffd954" stroke="#854f06" stroke-width="1.4"/></svg>`,
+  item_seal: `<svg viewBox="0 0 36 36" fill="none"><circle cx="18" cy="18" r="13" fill="#ffe173" stroke="#8f5807" stroke-width="2.2"/><path d="M18 7l3.3 7.2L29 18l-7.7 3.8L18 29l-3.3-7.2L7 18l7.7-3.8L18 7z" fill="#fffbe0" stroke="#9e620b" stroke-width="1.2"/></svg>`,
+  item_pet_treat: `<svg viewBox="0 0 36 36" fill="none"><circle cx="18" cy="19" r="10" fill="#ffcf99" stroke="#8a4b14" stroke-width="2"/><path d="M18 7c3 2 5 5 5 8h-10c0-3 2-6 5-8z" fill="#ff8eb2" stroke="#852242" stroke-width="1.5"/><circle cx="15" cy="19" r="1.5" fill="#fff"/><circle cx="22" cy="16" r="1.5" fill="#ffe866"/><circle cx="21" cy="23" r="1.5" fill="#7be8ff"/></svg>`,
+  item_skin_box: `<svg viewBox="0 0 36 36" fill="none"><rect x="6" y="13" width="24" height="17" rx="3" fill="#ffc4dd" stroke="#8a2852" stroke-width="2"/><rect x="4" y="10" width="28" height="6" rx="2" fill="#ffe299" stroke="#8c5a0d" stroke-width="1.8"/><rect x="15.5" y="10" width="5" height="20" fill="#ff6699"/></svg>`,
+};
+
+export function getItemIconSvg(item) {
+  if (!item) return ITEM_ICONS.wpn_sword;
+  if (typeof item === 'string' && ITEM_ICONS[item]) return ITEM_ICONS[item];
+  if (item.iconKey && ITEM_ICONS[item.iconKey]) return ITEM_ICONS[item.iconKey];
+  const name = item.name || '';
+  if (item.slot === 'weapon') {
+    if (name.includes('法杖') || name.includes('杖')) return ITEM_ICONS.wpn_staff;
+    if (name.includes('槍') || name.includes('掃把')) return ITEM_ICONS.wpn_spear;
+    if (name.includes('左輪') || name.includes('雙槍')) return ITEM_ICONS.wpn_gun;
+    if (name.includes('禮劍') || name.includes('細劍')) return ITEM_ICONS.wpn_rapier;
+    return ITEM_ICONS.wpn_sword;
+  }
+  if (item.slot === 'armor') {
+    if (name.includes('法袍') || name.includes('袍')) return ITEM_ICONS.arm_robe;
+    if (name.includes('禮服') || name.includes('布衣')) return ITEM_ICONS.arm_dress;
+    if (name.includes('披風')) return ITEM_ICONS.arm_cloak;
+    return ITEM_ICONS.arm_plate;
+  }
+  if (item.slot === 'accessory') {
+    if (name.includes('戒')) return ITEM_ICONS.acc_ring;
+    if (name.includes('項鍊') || name.includes('鍊')) return ITEM_ICONS.acc_necklace;
+    if (name.includes('徽章')) return ITEM_ICONS.acc_badge;
+    return ITEM_ICONS.acc_amulet;
+  }
+  return ITEM_ICONS.acc_amulet;
+}
 
 export const EMOTES = [
   { id: 'heart', svgKey: 'heart', label: '愛心' },
@@ -258,7 +317,7 @@ export const MAPS = {
       { id: 'to_bay', x: 1930, y: 635, targetMap: 'coral_bay', targetPos: { x: 270, y: 475 }, label: '珊瑚海灣' },
     ],
     mobSpawns: [
-      { type: 'mushroom', x: 520, y: 760 },
+      { type: 'mushroom', x: 640, y: 770 },
       { type: 'mushroom', x: 760, y: 810 },
       { type: 'mushroom', x: 980, y: 700 },
       { type: 'mushroom', x: 1230, y: 780 },
@@ -285,7 +344,7 @@ export const MAPS = {
       { id: 'to_canyon', x: 1845, y: 455, targetMap: 'crystal_canyon', targetPos: { x: 460, y: 825 }, label: '水晶峽谷' },
     ],
     mobSpawns: [
-      { type: 'starfish', x: 640, y: 420 },
+      { type: 'starfish', x: 690, y: 420 },
       { type: 'starfish', x: 860, y: 520 },
       { type: 'starfish', x: 1090, y: 440 },
       { type: 'starfish', x: 1320, y: 540 },
@@ -365,7 +424,7 @@ export const MAPS = {
     mobSpawns: [
       { type: 'guardian', x: 650, y: 520 },
       { type: 'guardian', x: 1400, y: 520 },
-      { type: 'guardian', x: 760, y: 760 },
+      { type: 'guardian', x: 800, y: 740 },
       { type: 'guardian', x: 1290, y: 760 },
     ],
     hasBoss: true,

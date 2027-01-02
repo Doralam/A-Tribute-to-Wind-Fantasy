@@ -12,12 +12,14 @@
  */
 
 import { CLASSES, CLASS_TIERS, MAP_ORDER, MAPS, MOBS } from './assetManifest.js';
+import { getSkinBonuses } from './skins.js';
 
-export const SAVE_VERSION = 'v2.3_sidequests_polish';
+export const SAVE_VERSION = 'v3.0_villages_skins';
 const COMPATIBLE_VERSIONS = new Set([
   'v2.0_6maps_reset',
   'v2.2_full_story_cg',
   'v2.3_sidequests_polish',
+  'v3.0_villages_skins',
 ]);
 export const MAX_LEVEL = 60;
 export const BAG_LIMIT = 30;
@@ -32,10 +34,10 @@ const LEGACY_KEYS = [
 ];
 
 export const RARITY_META = {
-  common: { id: 'common', label: '普通', color: '#e2ecfa', bg: 'rgba(148,163,184,0.2)', mult: 1.0, petExp: 20, sellGold: 22 },
-  rare: { id: 'rare', label: '稀有', color: '#6dd2ff', bg: 'rgba(56,189,248,0.22)', mult: 1.32, petExp: 55, sellGold: 62 },
-  epic: { id: 'epic', label: '史詩', color: '#d59cff', bg: 'rgba(192,132,252,0.24)', mult: 1.72, petExp: 140, sellGold: 150 },
-  legend: { id: 'legend', label: '傳說', color: '#ffd966', bg: 'rgba(250,204,21,0.25)', mult: 2.25, petExp: 320, sellGold: 360 },
+  common: { id: 'common', label: '普通', color: '#cfd9e8', inkColor: '#4f5a6e', bg: 'rgba(130,145,168,0.16)', mult: 1.0, petExp: 20, sellGold: 22 },
+  rare: { id: 'rare', label: '稀有', color: '#38bdf8', inkColor: '#126ca8', bg: 'rgba(34,158,230,0.14)', mult: 1.32, petExp: 55, sellGold: 62 },
+  epic: { id: 'epic', label: '史詩', color: '#b96bff', inkColor: '#7228b8', bg: 'rgba(155,81,224,0.14)', mult: 1.72, petExp: 140, sellGold: 150 },
+  legend: { id: 'legend', label: '傳說', color: '#f5b82e', inkColor: '#9e6206', bg: 'rgba(227,168,36,0.18)', mult: 2.25, petExp: 320, sellGold: 360 },
 };
 
 export function getRarityLabel(rarity) {
@@ -221,20 +223,21 @@ export function calcPlayerStats(state) {
   const enhance = Math.max(0, Math.min(10, state.enhance || 0));
   const gear = calcGearTotals(state.equipped);
   const petBonus = getPetBonuses(state.pet);
+  const skinBonus = getSkinBonuses(state.skins?.equipped || state.skinId || 'classic');
   const tierIdx = getTierIndex(lv, Boolean(state.awakened));
 
   const tierAtkMul = tierIdx === 3 ? 1.28 : tierIdx === 2 ? 1.16 : tierIdx === 1 ? 1.08 : 1.0;
   const enhanceAtkMul = 1 + enhance * 0.14 + (enhance >= 7 ? 0.18 : 0) + (enhance >= 10 ? 0.35 : 0);
 
-  const maxHp = Math.round(cls.baseStats.hp + (lv - 1) * 95 + gear.hp + enhance * 36 + (tierIdx * 240));
-  const maxMp = Math.round(cls.baseStats.mp + (lv - 1) * 32 + gear.mp + enhance * 12 + (tierIdx * 80));
-  const atk = Math.round((cls.baseStats.atk + (lv - 1) * 14.5 + gear.atk) * enhanceAtkMul * tierAtkMul);
-  const def = Math.round(cls.baseStats.def + (lv - 1) * 4.5 + gear.def + enhance * 4 + (tierIdx * 12));
-  const crit = Math.min(0.85, cls.baseStats.crit + gear.crit + enhance * 0.015 + petBonus.critBonus);
-  const speed = Math.round(cls.baseStats.speed * 1.02);
+  const maxHp = Math.round(cls.baseStats.hp + (lv - 1) * 95 + gear.hp + enhance * 36 + (tierIdx * 240) + skinBonus.hp);
+  const maxMp = Math.round(cls.baseStats.mp + (lv - 1) * 32 + gear.mp + enhance * 12 + (tierIdx * 80) + skinBonus.mp);
+  const atk = Math.round((cls.baseStats.atk + (lv - 1) * 14.5 + gear.atk + skinBonus.atk) * enhanceAtkMul * tierAtkMul);
+  const def = Math.round(cls.baseStats.def + (lv - 1) * 4.5 + gear.def + enhance * 4 + (tierIdx * 12) + skinBonus.def);
+  const crit = Math.min(0.85, cls.baseStats.crit + gear.crit + enhance * 0.015 + petBonus.critBonus + skinBonus.crit);
+  const speed = Math.round(cls.baseStats.speed * 1.02 + skinBonus.speed);
   const range = Math.round(cls.baseStats.range * 0.82);
 
-  return { maxHp, maxMp, atk, def, crit, range, speed, tierIdx, gear };
+  return { maxHp, maxMp, atk, def, crit, range, speed, tierIdx, gear, skinBonus };
 }
 
 export function createDailyBounties(dateKey = getTodayKey()) {
@@ -315,6 +318,9 @@ export function createFreshSave(name = '', classId = 'maid') {
     scrolls: 1,
     redPotions: 25,
     bluePotions: 20,
+    petTreats: 2,
+    skins: { equipped: 'classic', owned: ['classic'] },
+    metNpcs: {},
     enhance: 0,
     angelSeals: 0,
     awakened: false,
@@ -423,10 +429,20 @@ export function loadSave() {
     }
     const base = createFreshSave(parsed.name || '', parsed.classId || 'maid');
     const migrated = parsed.version !== SAVE_VERSION;
+    const ownedSkins = Array.isArray(parsed.skins?.owned)
+      ? Array.from(new Set(['classic', ...parsed.skins.owned]))
+      : ['classic'];
+    const equippedSkin = parsed.skins?.equipped && ownedSkins.includes(parsed.skins.equipped)
+      ? parsed.skins.equipped
+      : 'classic';
     const merged = {
       ...base,
       ...parsed,
       version: SAVE_VERSION,
+      bluePotions: typeof parsed.bluePotions === 'number' ? parsed.bluePotions : base.bluePotions,
+      petTreats: typeof parsed.petTreats === 'number' ? parsed.petTreats : base.petTreats,
+      skins: { equipped: equippedSkin, owned: ownedSkins },
+      metNpcs: parsed.metNpcs && typeof parsed.metNpcs === 'object' ? parsed.metNpcs : {},
       equipped: parsed.equipped && parsed.equipped.weapon ? parsed.equipped : base.equipped,
       bag: Array.isArray(parsed.bag) ? parsed.bag : [],
       pet: { ...base.pet, ...(parsed.pet || {}) },

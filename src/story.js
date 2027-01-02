@@ -558,7 +558,7 @@ export const STORY_CHAPTER_LIST = [
   { id: 'ch6_awakening', chapter: '終章', title: '黃金熾天使的覺醒' },
 ];
 
-export function getNpcQuestMarker(npcId, save) {
+export function getNpcQuestMarker(npcId, save, currentMapId = null) {
   if (!save) return null;
   const done = new Set(save.story?.completedScenes || []);
   // 1. 金色主線標記優先
@@ -575,8 +575,8 @@ export function getNpcQuestMarker(npcId, save) {
     if (!done.has('prologue')) return { type: 'quest', text: '!' };
   }
 
-  // 2. 天藍色支線標記
-  const sideMarker = getNpcSideQuestMarker(npcId, save);
+  // 2. 天藍色支線標記（涵蓋全部 21 位 NPC）
+  const sideMarker = getNpcSideQuestMarker(npcId, save, currentMapId);
   if (sideMarker) return sideMarker;
 
   // 3. 鐵匠常駐標記
