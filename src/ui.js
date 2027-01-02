@@ -21,6 +21,7 @@ import {
   ITEM_ICONS,
   getItemIconSvg,
   createPortraitDataUrl,
+  getCosmeticImage,
 } from './assetManifest.js';
 import {
   BAG_LIMIT,
@@ -44,7 +45,18 @@ import {
   hasSideQuestAlert,
   calcFullQuestExp,
 } from './sideQuests.js';
-import { SKIN_ORDER, SKINS, getSkinById } from './skins.js';
+import {
+  COSMETIC_SLOTS,
+  SLOT_META,
+  getClassSlotItems,
+  getCosmeticItem,
+  normalizeEquippedCosmetics,
+  getCosmeticBonuses,
+  formatBonusLabel,
+  getSeraphimSetIds,
+  drawCharacterPaperDoll,
+  renderCosmeticPortraitDataUrl,
+} from './skins.js';
 import {
   getVillage,
   getVillageNpcById,
@@ -103,6 +115,11 @@ export class GameUI {
     this.albumTab = 'cg';
     this.sideModalTab = 'board'; // 'board' | 'regional' | 'main'
     this.bagTab = 'equip'; // 'equip' | 'items' | 'skins'
+    this.wardrobeSlot = 'outfit'; // 'head' | 'outfit' | 'weapon'
+    this.wardrobePreview = null;
+    this.wardrobeRafId = null;
+    this.wardrobeAttackAnim = 0;
+    this.wardrobeTime = 0;
     this.selectedBagUid = null;
     this.selectedItemKey = 'redPot';
     this.equipShopTab = 'buy'; // 'buy' | 'sell'
@@ -582,11 +599,13 @@ export class GameUI {
     const s = this.lastSave;
 
     const av = this.root.querySelector('#hud-avatar');
-    const skin = getSkinById(hud.skinId || s?.skins?.equipped || 'classic');
-    if (av && av.getAttribute('src') !== this.portraits[hud.classId]) {
-      av.src = this.portraits[hud.classId] || '';
+    if (av) {
+      const clsId = hud.classId || s?.classId || 'maid';
+      const cos = hud.cosmetics || s?.skins?.equipped;
+      const portraitUrl = renderCosmeticPortraitDataUrl(clsId, cos, this.assets[CLASSES[clsId]?.spriteKey], getCosmeticImage) || this.portraits[clsId] || '';
+      if (av.getAttribute('src') !== portraitUrl) av.src = portraitUrl;
+      av.style.filter = '';
     }
-    if (av) av.style.filter = skin.spriteFilter || '';
 
     this.root.querySelector('#hud-lv').textContent = `Lv.${hud.lv}`;
     this.root.querySelector('#hud-name').textContent = hud.name || '天使旅人';
@@ -843,7 +862,16 @@ export class GameUI {
     this.renderActiveModal(payload);
   }
 
+  _stopWardrobeLoop() {
+    if (this.wardrobeRafId != null) {
+      cancelAnimationFrame(this.wardrobeRafId);
+      this.wardrobeRafId = null;
+    }
+  }
+
   closeModal() {
+    this._stopWardrobeLoop();
+    this.wardrobePreview = null;
     this.activeModal = null;
     this.activeModalPayload = null;
     this.forgeBusy = false;
@@ -852,6 +880,10 @@ export class GameUI {
 
   refreshModalIfOpen(name) {
     if (this.activeModal === name) this.renderActiveModal(this.activeModalPayload);
+  }
+
+  refreshCosmeticViews() {
+    if (this.lastHud) this.updateHud(this.lastHud, this.lastSave);
   }
 
   _wrapModal(titleIcon, titleText, bodyHtml) {
@@ -1246,54 +1278,181 @@ export class GameUI {
   _buildWardrobeHtml() {
     const s = this.lastSave;
     const clsId = s?.classId || 'maid';
-    const owned = new Set(s?.skins?.owned || ['classic']);
-    if (s?.awakened) owned.add('seraphim_white');
-    const equippedId = s?.skins?.equipped || 'classic';
-    const eqSkin = getSkinById(equippedId);
+    const clsName = CLASSES[clsId]?.name || '冒險者';
+    const owned = new Set(s?.skins?.owned || []);
+    if (s?.awakened) {
+      for (const sid of getSeraphimSetIds(clsId)) owned.add(sid);
+    }
+    const equipped = normalizeEquippedCosmetics(clsId, s?.skins?.equipped);
+    const activeCos = normalizeEquippedCosmetics(clsId, this.wardrobePreview || equipped);
+    const isPreviewingDiff = COSMETIC_SLOTS.some((sl) => activeCos[sl] !== equipped[sl]);
+    const slot = COSMETIC_SLOTS.includes(this.wardrobeSlot) ? this.wardrobeSlot : 'outfit';
+    const items = getClassSlotItems(clsId, slot);
+    const combinedBonus = formatBonusLabel(getCosmeticBonuses(clsId, activeCos));
     const gold = Math.floor(s?.gold || 0);
 
     return `
-      <div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;background:var(--bg-card);border:1.5px solid var(--gold);margin-bottom:10px;">
-        <div class="skin-swatch" style="background:${eqSkin.swatch};width:54px;height:54px;flex:0 0 54px;">
-          <img src="${this.classFullSprites[clsId] || this.portraits[clsId]}" style="filter:${eqSkin.spriteFilter || 'none'};" alt="skin preview" />
+      <div class="wardrobe-stage">
+        <div class="wardrobe-canvas-wrap" id="wardrobe-stage-tap" title="點擊試揮武器">
+          <canvas id="wardrobe-preview-canvas" width="240" height="294"></canvas>
+          <span class="wardrobe-tap-hint">點擊揮擊預覽</span>
         </div>
-        <div style="min-width:0;flex:1;">
-          <div style="font-size:14px;font-weight:900;color:#2a2135;">當前造型：${esc(eqSkin.name)}</div>
-          <div style="font-size:12px;color:#157a4e;font-weight:800;">${esc(eqSkin.tag)}・${esc(eqSkin.bonusLabel)}</div>
-          <div style="font-size:12px;color:#9c6309;font-weight:800;">持有金幣：${gold.toLocaleString()}</div>
+        <div class="wardrobe-info">
+          <div class="wardrobe-heading">${esc(clsName)}專屬衣櫃</div>
+          <div class="wardrobe-slot-pills">
+            ${COSMETIC_SLOTS.map((sl) => {
+              const cur = getCosmeticItem(clsId, sl, activeCos[sl]);
+              return `
+                <button class="wardrobe-slot-pill ${slot === sl ? 'active' : ''}" data-wslot="${sl}" type="button">
+                  <span class="slot-badge">${SLOT_META[sl].short}</span>
+                  <span class="slot-val">${esc(cur.name)}</span>
+                </button>`;
+            }).join('')}
+          </div>
+          <div class="wardrobe-bonus-line">${isPreviewingDiff ? '預覽加成：' : '套裝加成：'}${esc(combinedBonus)}</div>
+          <div class="wardrobe-gold-row">
+            <span>金幣：${gold.toLocaleString()}</span>
+            ${isPreviewingDiff ? `<button id="wardrobe-reset-preview" class="btn-secondary" style="min-height:28px;padding:2px 8px;font-size:11.5px;" type="button">還原穿戴</button>` : ''}
+          </div>
         </div>
       </div>
+      <div class="wardrobe-subtabs">
+        ${COSMETIC_SLOTS.map((sl) => `
+          <button class="wardrobe-subtab ${slot === sl ? 'active' : ''}" data-wslot="${sl}" type="button">${SLOT_META[sl].label}</button>
+        `).join('')}
+      </div>
       <div class="skin-grid">
-        ${SKIN_ORDER.map((id) => {
-          const sk = SKINS[id];
-          const isOwned = owned.has(id);
-          const isEq = equippedId === id;
-          const btnTxt = isEq ? '已穿戴' : isOwned ? '穿戴' : `${sk.price.toLocaleString()} 金`;
+        ${items.map((it) => {
+          const isOwned = owned.has(it.id) || it.price === 0;
+          const isEq = equipped[slot] === it.id;
+          const isPrev = activeCos[slot] === it.id && !isEq;
+          const btnTxt = isEq ? '已穿戴' : isOwned ? '穿戴' : `${it.price.toLocaleString()} 金`;
+          const artSrc = it.previewPath || it.assetPath || this.classFullSprites[clsId] || this.portraits[clsId];
           return `
-            <div class="skin-card ${isEq ? 'equipped' : ''}">
-              <div class="skin-swatch" style="background:${sk.swatch};">
-                <img src="${this.classFullSprites[clsId] || this.portraits[clsId]}" style="filter:${sk.spriteFilter || 'none'};" alt="${esc(sk.name)}" />
+            <div class="skin-card ${isEq ? 'equipped' : ''} ${isPrev ? 'previewing' : ''}" data-preview-slot="${slot}" data-preview-id="${it.id}">
+              <div class="skin-art-box">
+                <img src="${artSrc}" alt="${esc(it.name)}" />
+                <span class="skin-tier-badge">${esc(it.tier)}</span>
               </div>
-              <div class="skin-name">${esc(sk.name)}</div>
-              <div class="skin-tag">${esc(sk.tag)}</div>
-              <div class="skin-bonus">${esc(sk.bonusLabel)}</div>
-              <button class="${isEq ? 'btn-secondary' : 'btn-primary'}" style="width:100%;min-height:36px;padding:3px 6px;font-size:12.5px;margin-top:auto;" data-skin-id="${id}" ${isEq ? 'disabled' : ''} type="button">${btnTxt}</button>
+              <div class="skin-name">${esc(it.name)}</div>
+              <div class="skin-desc">${esc(it.desc)}</div>
+              <div class="skin-bonus">${esc(it.bonusLabel)}</div>
+              <button class="${isEq ? 'btn-secondary' : 'btn-primary'}" style="width:100%;min-height:36px;padding:3px 6px;font-size:12.5px;margin-top:auto;" data-buy-slot="${slot}" data-buy-id="${it.id}" ${isEq ? 'disabled' : ''} type="button">${btnTxt}</button>
             </div>`;
         }).join('')}
       </div>
     `;
   }
 
+  _startWardrobePreviewLoop() {
+    this._stopWardrobeLoop();
+    let lastTs = performance.now();
+    const draw = (now) => {
+      const cvs = this.root.querySelector('#wardrobe-preview-canvas');
+      if (!cvs || !this.activeModal) {
+        this.wardrobeRafId = null;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      this.wardrobeTime += dt;
+      if (this.wardrobeAttackAnim > 0) {
+        this.wardrobeAttackAnim = Math.max(0, this.wardrobeAttackAnim - dt);
+      }
+
+      const ctx = cvs.getContext('2d');
+      const w = cvs.width;
+      const h = cvs.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const s = this.lastSave;
+      const clsId = s?.classId || 'maid';
+      const equipped = normalizeEquippedCosmetics(clsId, s?.skins?.equipped);
+      const previewCos = normalizeEquippedCosmetics(clsId, this.wardrobePreview || equipped);
+
+      // 腳底淡雅柔影
+      ctx.fillStyle = 'rgba(130, 112, 86, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(w / 2, h - 22, 46, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const bob = Math.sin(this.wardrobeTime * 3.0) * 3.5;
+      drawCharacterPaperDoll(ctx, {
+        classId: clsId,
+        cosmetics: previewCos,
+        getCosmeticImg: getCosmeticImage,
+        fallbackImg: this.assets[CLASSES[clsId]?.spriteKey],
+        x: w / 2,
+        y: h - 24 - bob,
+        drawH: 224,
+        facing: 1,
+        attackAnim: this.wardrobeAttackAnim,
+        time: this.wardrobeTime,
+      });
+
+      this.wardrobeRafId = requestAnimationFrame(draw);
+    };
+    this.wardrobeRafId = requestAnimationFrame(draw);
+  }
+
+  _rerenderWardrobeSurface() {
+    if (this.activeModal === 'wardrobe') this._renderWardrobeModal();
+    else if (this.activeModal === 'bag') this._renderBagModal();
+  }
+
   _bindWardrobeEvents(body) {
-    body.querySelectorAll('[data-skin-id]').forEach((btn) => {
+    body.querySelectorAll('[data-wslot]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.cb.onBuyOrEquipSkin?.(btn.dataset.skinId);
+        this.audio?.playClick?.();
+        this.wardrobeSlot = btn.dataset.wslot;
+        this._rerenderWardrobeSurface();
       });
     });
+
+    body.querySelector('#wardrobe-stage-tap')?.addEventListener('click', () => {
+      this.wardrobeAttackAnim = 0.28;
+      this.audio?.playAttack?.(this.lastSave?.classId || 'maid');
+    });
+
+    body.querySelector('#wardrobe-reset-preview')?.addEventListener('click', () => {
+      this.audio?.playClick?.();
+      this.wardrobePreview = null;
+      this._rerenderWardrobeSurface();
+    });
+
+    body.querySelectorAll('[data-preview-id]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const sl = card.dataset.previewSlot;
+        const id = card.dataset.previewId;
+        const clsId = this.lastSave?.classId || 'maid';
+        const base = normalizeEquippedCosmetics(clsId, this.wardrobePreview || this.lastSave?.skins?.equipped);
+        base[sl] = id;
+        this.wardrobePreview = base;
+        this.wardrobeAttackAnim = 0.22;
+        this.audio?.playClick?.();
+        this._rerenderWardrobeSurface();
+      });
+    });
+
+    body.querySelectorAll('[data-buy-id]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const sl = btn.dataset.buySlot;
+        const id = btn.dataset.buyId;
+        this.wardrobePreview = null;
+        this.cb.onBuyOrEquipCosmetic?.(sl, id);
+      });
+    });
+
+    if (body.querySelector('#wardrobe-preview-canvas')) {
+      this._startWardrobePreviewLoop();
+    }
   }
 
   _renderWardrobeModal() {
-    const body = this._wrapModal(SVG_ICONS.wardrobe, '換裝皮膚衣櫃（多人即時可見）', this._buildWardrobeHtml());
+    const clsName = CLASSES[this.lastSave?.classId || 'maid']?.name || '冒險者';
+    const body = this._wrapModal(SVG_ICONS.wardrobe, `${clsName}專屬衣櫃`, this._buildWardrobeHtml());
     this._bindWardrobeEvents(body);
   }
 
@@ -1378,9 +1537,12 @@ export class GameUI {
   _renderItemShopModal(npcArg) {
     const npc = npcArg || this.activeModalPayload?.npc || getVillageNpcById('ac_item');
     const s = this.lastSave;
-    const stock = getItemShopStock(npc?.mapId || this.lastHud?.mapId || 'angel_city');
-    const ownedSkins = new Set(s?.skins?.owned || ['classic']);
-    if (s?.awakened) ownedSkins.add('seraphim_white');
+    const clsId = s?.classId || 'maid';
+    const stock = getItemShopStock(npc?.mapId || this.lastHud?.mapId || 'angel_city', clsId);
+    const ownedCos = new Set(s?.skins?.owned || []);
+    if (s?.awakened) {
+      for (const sid of getSeraphimSetIds(clsId)) ownedCos.add(sid);
+    }
 
     const body = this._wrapModal(SVG_ICONS.shopItem, npc?.name || '村落道具商', `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;">
@@ -1389,11 +1551,14 @@ export class GameUI {
       </div>
       <div class="shop-grid">
         ${stock.map((it) => {
-          const isSkin = it.kind === 'skin';
-          const alreadyOwned = isSkin && ownedSkins.has(it.skinId);
+          const isCos = it.kind === 'cosmetic';
+          const alreadyOwned = isCos && ownedCos.has(it.cosmeticId);
+          const iconHtml = isCos && it.previewPath
+            ? `<img class="shop-cosmetic-img" src="${it.previewPath}" alt="${esc(it.name)}" />`
+            : (ITEM_ICONS[it.iconKey] || ITEM_ICONS.item_redpot);
           return `
             <div class="shop-row">
-              <div class="shop-icon">${ITEM_ICONS[it.iconKey] || ITEM_ICONS.item_redpot}</div>
+              <div class="shop-icon">${iconHtml}</div>
               <div class="shop-meta">
                 <div style="font-size:14px;font-weight:900;color:#2a2135;">${esc(it.name)}</div>
                 <div style="font-size:12px;color:#5c506b;">${esc(it.desc)}</div>

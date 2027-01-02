@@ -1427,14 +1427,154 @@ html, body {
   margin-top: 8px;
 }
 
-/* 換裝皮膚 Grid */
+/* V3.1 三欄位模組化換裝衣櫃（半透明珍珠白＋香檳金邊＋水彩畫布預覽） */
+.wardrobe-stage {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 10px 11px;
+  border-radius: 14px;
+  background: radial-gradient(circle at 22% 50%, rgba(255, 244, 212, 0.72), rgba(255, 253, 248, 0.94) 72%);
+  border: 1.5px solid var(--gold);
+  margin-bottom: 10px;
+}
+.wardrobe-canvas-wrap {
+  position: relative;
+  flex: 0 0 116px;
+  width: 116px;
+  height: 142px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(207, 162, 79, 0.65);
+  background: linear-gradient(180deg, #fffdf8 0%, #f5ebd4 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+.wardrobe-canvas-wrap canvas {
+  width: 116px;
+  height: 142px;
+  display: block;
+}
+.wardrobe-tap-hint {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.88);
+  border: 1px solid rgba(207, 162, 79, 0.6);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--gold-deep);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.wardrobe-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.wardrobe-heading {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: var(--text-main);
+  line-height: 1.25;
+}
+.wardrobe-slot-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wardrobe-slot-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(207, 162, 79, 0.55);
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  text-align: left;
+  min-height: 28px;
+}
+.wardrobe-slot-pill.active {
+  border-color: #c98a18;
+  background: #fff6d6;
+}
+.wardrobe-slot-pill .slot-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(207, 162, 79, 0.22);
+  color: var(--gold-deep);
+  font-size: 11px;
+  font-weight: 900;
+}
+.wardrobe-slot-pill .slot-val {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wardrobe-bonus-line {
+  font-size: 12px;
+  font-weight: 900;
+  color: #157a4e;
+  line-height: 1.3;
+}
+.wardrobe-gold-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 900;
+  color: #9c6309;
+}
+.wardrobe-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.wardrobe-subtab {
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(207, 162, 79, 0.6);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--text-sub);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.wardrobe-subtab.active {
+  border-color: #c98a18;
+  background: linear-gradient(180deg, #fff5cf 0%, #f5da90 100%);
+  color: #4f2f03;
+  box-shadow: 0 3px 8px rgba(207, 162, 79, 0.28);
+}
+
 .skin-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
 }
-@media (min-width: 560px) {
+@media (min-width: 600px) {
   .skin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wardrobe-canvas-wrap { flex: 0 0 132px; width: 132px; height: 162px; }
+  .wardrobe-canvas-wrap canvas { width: 132px; height: 162px; }
 }
 .skin-card {
   padding: 9px 8px;
@@ -1446,30 +1586,50 @@ html, body {
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  cursor: pointer;
+}
+.skin-card.previewing {
+  border-color: #2185cc;
+  box-shadow: 0 0 0 2px rgba(33, 133, 204, 0.22);
 }
 .skin-card.equipped {
   border-color: #d99616;
-  background: #fff7dc;
-  box-shadow: 0 4px 12px rgba(207, 162, 79, 0.35);
+  background: #fff8e2;
+  box-shadow: 0 4px 12px rgba(207, 162, 79, 0.34);
 }
-.skin-swatch {
-  width: 66px;
-  height: 66px;
-  border-radius: 50%;
-  border: 2px solid var(--gold);
+.skin-art-box {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(207, 162, 79, 0.55);
+  background: radial-gradient(circle at 50% 35%, #fffef9 0%, #f5ebd4 100%);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  padding: 4px;
 }
-.skin-swatch img {
-  width: 62px;
-  height: 62px;
+.skin-art-box img {
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
-.skin-name { font-size: 13.5px; font-weight: 900; color: var(--text-main); }
-.skin-tag { font-size: 11px; font-weight: 800; color: var(--cyan); }
-.skin-bonus { font-size: 11.5px; font-weight: 800; color: #157a4e; }
+.skin-tier-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(255, 253, 248, 0.92);
+  border: 1px solid rgba(207, 162, 79, 0.65);
+  font-size: 9.5px;
+  font-weight: 900;
+  color: var(--gold-deep);
+}
+.skin-name { font-size: 13px; font-weight: 900; color: var(--text-main); line-height: 1.2; }
+.skin-desc { font-size: 11px; color: var(--text-sub); line-height: 1.3; }
+.skin-bonus { font-size: 11.5px; font-weight: 900; color: #157a4e; }
 
 /* 村落裝備商／道具商 */
 .shop-grid {
@@ -1496,8 +1656,11 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  padding: 2px;
 }
 .shop-icon svg { width: 34px; height: 34px; }
+.shop-cosmetic-img { width: 38px; height: 38px; object-fit: contain; }
 .shop-meta { flex: 1 1 auto; min-width: 0; }
 
 /* 鐵匠衝裝爐 */

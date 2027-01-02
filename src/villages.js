@@ -5,7 +5,7 @@
  */
 
 import { MAPS, MAP_ORDER } from './assetManifest.js';
-import { getSkinById } from './skins.js';
+import { CLASS_COSMETICS, SLOT_META } from './skins.js';
 
 export const VILLAGES = {
   angel_city: {
@@ -658,10 +658,9 @@ export function getEquipShopStock(mapId) {
   ];
 }
 
-export function getItemShopStock(mapId) {
+export function getItemShopStock(mapId, classId = 'maid') {
   const m = MAPS[mapId] || MAPS.angel_city;
-  const v = VILLAGES[mapId] || VILLAGES.angel_city;
-  const skin = getSkinById(v.featuredSkin);
+  const cat = CLASS_COSMETICS[classId] || CLASS_COSMETICS.maid;
   const stock = [
     { id: 'red_1', kind: 'redPot', qty: 1, name: '生命紅水', desc: '回復 42% HP + 95', price: 45, iconKey: 'item_redpot' },
     { id: 'red_10', kind: 'redPot', qty: 10, name: '生命紅水 ×10', desc: '優惠組合，掛機必備', price: 400, iconKey: 'item_redpot' },
@@ -674,8 +673,30 @@ export function getItemShopStock(mapId) {
   if ((m.recMinLv || 1) >= 11) {
     stock.push({ id: 'scroll_1', kind: 'scroll', qty: 1, name: '防爆守護卷', desc: '+5 以上衝裝防止降級', price: 1800, iconKey: 'item_scroll' });
   }
-  if (skin && skin.id !== 'classic') {
-    stock.push({ id: `skin_${skin.id}`, kind: 'skin', skinId: skin.id, qty: 1, name: `皮膚・${skin.name}`, desc: `${skin.tag}（${skin.bonusLabel}）`, price: skin.price, iconKey: 'item_skin_box' });
+  const mapCosmetics = {
+    angel_city: [cat.head[1], cat.weapon[1]],
+    emerald_forest: [cat.outfit[1], cat.head[2]],
+    coral_bay: [cat.head[3]],
+    crystal_canyon: [cat.weapon[2]],
+    crimson_ruins: [cat.outfit[2]],
+    sky_altar: [cat.head[4], cat.weapon[3], cat.outfit[3]],
+  }[mapId] || [cat.head[1]];
+
+  for (const it of mapCosmetics) {
+    if (!it || it.price <= 0) continue;
+    const slotLabel = SLOT_META[it.slot]?.label || '外觀';
+    stock.push({
+      id: `cos_${it.id}`,
+      kind: 'cosmetic',
+      slot: it.slot,
+      cosmeticId: it.id,
+      qty: 1,
+      name: `${slotLabel}・${it.name}`,
+      desc: `${it.bonusLabel}｜${it.desc}`,
+      price: it.price,
+      previewPath: it.previewPath || it.assetPath,
+      iconKey: 'item_skin_box',
+    });
   }
   return stock;
 }

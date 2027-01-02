@@ -47,7 +47,13 @@ import {
   recordBlessingTalk,
   calcFullQuestExp,
 } from './sideQuests.js';
-import { getSkinById } from './skins.js';
+import {
+  getCosmeticItem,
+  getSeraphimSetIds,
+  getClassCosmeticPaths,
+  migrateLegacySkins,
+} from './skins.js';
+import { preloadCosmeticPaths } from './assetManifest.js';
 import {
   getVillageNpcById,
   getEquipShopStock,
@@ -96,8 +102,7 @@ async function bootstrap() {
   };
   save.story.rabbitKills = save.story.rabbitKills || 0;
   save.pet = save.pet || { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 };
-  save.skins = save.skins && Array.isArray(save.skins.owned) ? save.skins : { equipped: 'classic', owned: ['classic'] };
-  if (!save.skins.owned.includes('classic')) save.skins.owned.unshift('classic');
+  save.skins = migrateLegacySkins(save.classId || 'maid', save.skins, Boolean(save.awakened));
   save.metNpcs = save.metNpcs && typeof save.metNpcs === 'object' ? save.metNpcs : {};
   save.petTreats = typeof save.petTreats === 'number' ? save.petTreats : 2;
   ensureBoardReset(save);
@@ -196,8 +201,8 @@ async function bootstrap() {
     if (save.awakened) return;
     save.awakened = true;
     save.pet.hasCrown = true;
-    if (!save.skins.owned.includes('seraphim_white')) {
-      save.skins.owned.push('seraphim_white');
+    for (const sid of getSeraphimSetIds(save.classId)) {
+      if (!save.skins.owned.includes(sid)) save.skins.owned.push(sid);
     }
     save.stones = (save.stones || 0) + 10;
     save.scrolls = (save.scrolls || 0) + 3;
@@ -397,6 +402,8 @@ async function bootstrap() {
       if (changedClass && save.lv === 1) {
         save.equipped = starterEquipment(classId);
       }
+      save.skins = migrateLegacySkins(classId, changedClass && save.lv === 1 ? null : save.skins, Boolean(save.awakened));
+      preloadCosmeticPaths(getClassCosmeticPaths(classId), () => ui?.refreshCosmeticViews?.());
 
       const offlineRw = calcOfflineReward(save);
       persistSave(save);
@@ -479,13 +486,14 @@ async function bootstrap() {
       ui.refreshModalIfOpen('equip_shop');
     },
     onBuyShopConsumable: (mapId, stockId) => {
-      const stock = getItemShopStock(mapId);
+      const stock = getItemShopStock(mapId, save.classId);
       const entry = stock.find((x) => x.id === stockId);
       if (!entry) return;
-      if (entry.kind === 'skin') {
+      if (entry.kind === 'cosmetic') {
         const owned = save.skins.owned;
-        if (owned.includes(entry.skinId) || (entry.skinId === 'seraphim_white' && save.awakened)) {
-          ui.addChatMessage('system', '道具商', '你已經擁有呢套皮膚啦，可以去【換裝】穿戴！');
+        const item = getCosmeticItem(save.classId, entry.slot, entry.cosmeticId);
+        if (owned.includes(entry.cosmeticId) || (item?.unlockOnAwakened && save.awakened)) {
+          ui.addChatMessage('system', '道具商', '你已經擁有呢件外觀啦，可以去【換裝】自由配搭！');
           return;
         }
       }
@@ -499,35 +507,37 @@ async function bootstrap() {
       else if (entry.kind === 'stone') save.stones = (save.stones || 0) + entry.qty;
       else if (entry.kind === 'scroll') save.scrolls = (save.scrolls || 0) + entry.qty;
       else if (entry.kind === 'petTreat') save.petTreats = (save.petTreats || 0) + entry.qty;
-      else if (entry.kind === 'skin') {
-        save.skins.owned.push(entry.skinId);
-        save.skins.equipped = entry.skinId;
+      else if (entry.kind === 'cosmetic') {
+        if (!save.skins.owned.includes(entry.cosmeticId)) save.skins.owned.push(entry.cosmeticId);
+        save.skins.equipped[entry.slot] = entry.cosmeticId;
+        engine?.syncFromSave(false);
         network?.sendState(engine.getNetworkState());
       }
       audio.playPickup();
       persistSave(save);
       engine?.syncFromSave(false);
-      ui.addChatMessage('system', '道具商', `已購入 ${entry.name}${entry.kind === 'skin' ? ' 並自動換上！' : '！'}`);
+      ui.addChatMessage('system', '道具商', `已購入 ${entry.name}${entry.kind === 'cosmetic' ? ' 並自動換上！' : '！'}`);
       ui.refreshModalIfOpen('item_shop');
       ui.refreshModalIfOpen('wardrobe');
+      ui.refreshModalIfOpen('bag');
     },
-    onBuyOrEquipSkin: (skinId) => {
-      const sk = getSkinById(skinId);
-      if (!sk) return;
+    onBuyOrEquipCosmetic: (slot, itemId) => {
+      const sk = getCosmeticItem(save.classId, slot, itemId);
+      if (!sk || sk.id !== itemId) return;
       const owned = save.skins.owned;
-      const isOwned = owned.includes(skinId) || (sk.unlockOnAwakened && save.awakened);
+      const isOwned = owned.includes(itemId) || (sk.unlockOnAwakened && save.awakened);
       if (!isOwned) {
         if ((save.gold || 0) < sk.price) {
           ui.addChatMessage('system', '衣櫃', `金幣不足！需要 ${sk.price.toLocaleString()} 金幣購買「${sk.name}」。`);
           return;
         }
         save.gold -= sk.price;
-        owned.push(skinId);
+        owned.push(itemId);
         ui.addChatMessage('system', '衣櫃', `已購買並換上「${sk.name}」（${sk.bonusLabel}）！`);
       } else {
         ui.addChatMessage('system', '衣櫃', `已換上「${sk.name}」（${sk.bonusLabel}）！`);
       }
-      save.skins.equipped = skinId;
+      save.skins.equipped[slot] = itemId;
       audio.playPickup();
       persistSave(save);
       engine?.syncFromSave(false);

@@ -12,14 +12,15 @@
  */
 
 import { CLASSES, CLASS_TIERS, MAP_ORDER, MAPS, MOBS } from './assetManifest.js';
-import { getSkinBonuses } from './skins.js';
+import { getDefaultCosmetics, getCosmeticBonuses, migrateLegacySkins } from './skins.js';
 
-export const SAVE_VERSION = 'v3.0_villages_skins';
+export const SAVE_VERSION = 'v3.1_modular_skins';
 const COMPATIBLE_VERSIONS = new Set([
   'v2.0_6maps_reset',
   'v2.2_full_story_cg',
   'v2.3_sidequests_polish',
   'v3.0_villages_skins',
+  'v3.1_modular_skins',
 ]);
 export const MAX_LEVEL = 60;
 export const BAG_LIMIT = 30;
@@ -223,7 +224,7 @@ export function calcPlayerStats(state) {
   const enhance = Math.max(0, Math.min(10, state.enhance || 0));
   const gear = calcGearTotals(state.equipped);
   const petBonus = getPetBonuses(state.pet);
-  const skinBonus = getSkinBonuses(state.skins?.equipped || state.skinId || 'classic');
+  const skinBonus = getCosmeticBonuses(state.classId || 'maid', state.skins?.equipped || state.cosmetics);
   const tierIdx = getTierIndex(lv, Boolean(state.awakened));
 
   const tierAtkMul = tierIdx === 3 ? 1.28 : tierIdx === 2 ? 1.16 : tierIdx === 1 ? 1.08 : 1.0;
@@ -319,7 +320,10 @@ export function createFreshSave(name = '', classId = 'maid') {
     redPotions: 25,
     bluePotions: 20,
     petTreats: 2,
-    skins: { equipped: 'classic', owned: ['classic'] },
+    skins: {
+      equipped: getDefaultCosmetics(safeClass),
+      owned: Object.values(getDefaultCosmetics(safeClass)),
+    },
     metNpcs: {},
     enhance: 0,
     angelSeals: 0,
@@ -429,19 +433,14 @@ export function loadSave() {
     }
     const base = createFreshSave(parsed.name || '', parsed.classId || 'maid');
     const migrated = parsed.version !== SAVE_VERSION;
-    const ownedSkins = Array.isArray(parsed.skins?.owned)
-      ? Array.from(new Set(['classic', ...parsed.skins.owned]))
-      : ['classic'];
-    const equippedSkin = parsed.skins?.equipped && ownedSkins.includes(parsed.skins.equipped)
-      ? parsed.skins.equipped
-      : 'classic';
+    const safeSkins = migrateLegacySkins(parsed.classId || 'maid', parsed.skins, Boolean(parsed.awakened));
     const merged = {
       ...base,
       ...parsed,
       version: SAVE_VERSION,
       bluePotions: typeof parsed.bluePotions === 'number' ? parsed.bluePotions : base.bluePotions,
       petTreats: typeof parsed.petTreats === 'number' ? parsed.petTreats : base.petTreats,
-      skins: { equipped: equippedSkin, owned: ownedSkins },
+      skins: safeSkins,
       metNpcs: parsed.metNpcs && typeof parsed.metNpcs === 'object' ? parsed.metNpcs : {},
       equipped: parsed.equipped && parsed.equipped.weapon ? parsed.equipped : base.equipped,
       bag: Array.isArray(parsed.bag) ? parsed.bag : [],

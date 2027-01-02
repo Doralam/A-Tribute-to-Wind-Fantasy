@@ -534,3 +534,37 @@ export function createPortraitDataUrl(img, cacheKey) {
   if (cacheKey) portraitCache.set(cacheKey, url);
   return url;
 }
+
+// V3.1 換裝皮膚水彩 PNG 非同步快取載入（按職業按需預載，絕不拖慢首屏）
+const cosmeticImgCache = new Map();
+const cosmeticPending = new Set();
+
+export function getCosmeticImage(src, onLoad) {
+  if (!src) return null;
+  const cached = cosmeticImgCache.get(src);
+  if (cached) return cached;
+  if (!cosmeticPending.has(src)) {
+    cosmeticPending.add(src);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      cosmeticImgCache.set(src, img);
+      cosmeticPending.delete(src);
+      onLoad?.(src, img);
+    };
+    img.onerror = () => {
+      cosmeticPending.delete(src);
+      console.warn(`[AssetManifest] 無法載入皮膚素材：${src}`);
+    };
+    img.src = src;
+  }
+  return null;
+}
+
+export function preloadCosmeticPaths(paths, onAnyLoaded) {
+  if (!Array.isArray(paths) || !paths.length) return;
+  for (const p of paths) {
+    getCosmeticImage(p, onAnyLoaded);
+  }
+}
+

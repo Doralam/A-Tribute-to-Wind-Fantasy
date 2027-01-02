@@ -6,7 +6,7 @@
  * 英雄碑實圖渲染、NPC 距離裁剪、小翼純白波利寵物、Boss 50% 誓言庇護與慢動作擊破。
  */
 
-import { CLASSES, MOBS, MAPS, MAP_ORDER } from './assetManifest.js';
+import { CLASSES, MOBS, MAPS, MAP_ORDER, getCosmeticImage, preloadCosmeticPaths } from './assetManifest.js';
 import { STORY_NPCS, NPC_ORDER } from './story.js';
 import {
   MAX_LEVEL,
@@ -17,7 +17,13 @@ import {
   getTierTitle,
 } from './progression.js';
 import { getVillage, getMapVillageNpcs, isPointInVillageSafe } from './villages.js';
-import { getSkinById } from './skins.js';
+import {
+  getDefaultCosmetics,
+  getClassCosmeticPaths,
+  getCosmeticItem,
+  normalizeEquippedCosmetics,
+  drawCharacterPaperDoll,
+} from './skins.js';
 
 export const WORLD_W = 2048;
 export const WORLD_H = 1152;
@@ -121,7 +127,7 @@ export class GameEngine {
       name: '天使旅人',
       title: '見習女僕',
       classId: 'maid',
-      skinId: 'classic',
+      cosmetics: getDefaultCosmetics('maid'),
       lv: 1,
       exp: 0,
       expMax: calcExpNeeded(1),
@@ -399,7 +405,8 @@ export class GameEngine {
     this.player.id = save.playerId || this.player.id;
     this.player.name = save.name || '天使旅人';
     this.player.classId = CLASSES[save.classId] ? save.classId : 'maid';
-    this.player.skinId = save.skins?.equipped || 'classic';
+    this.player.cosmetics = normalizeEquippedCosmetics(this.player.classId, save.skins?.equipped);
+    preloadCosmeticPaths(getClassCosmeticPaths(this.player.classId));
     this.player.lv = Math.max(1, Math.min(MAX_LEVEL, save.lv || 1));
     this.player.exp = save.exp || 0;
     this.player.enhance = clamp(save.enhance ?? 0, 0, 10);
@@ -441,7 +448,7 @@ export class GameEngine {
 
   syncFromSave(fullHeal = false) {
     if (!this.saveRef) return;
-    this.player.skinId = this.saveRef.skins?.equipped || 'classic';
+    this.player.cosmetics = normalizeEquippedCosmetics(this.player.classId, this.saveRef.skins?.equipped);
     this.player.enhance = clamp(this.saveRef.enhance ?? 0, 0, 10);
     this.player.awakened = Boolean(this.saveRef.awakened);
     this.player.equipped = this.saveRef.equipped;
@@ -479,7 +486,7 @@ export class GameEngine {
       id: p.id,
       name: p.name,
       classId: p.classId,
-      skinId: p.skinId || 'classic',
+      cosmetics: normalizeEquippedCosmetics(p.classId, p.cosmetics),
       mapId: this.towerState?.active ? 'trial_tower' : this.currentMapId,
       lv: p.lv,
       enhance: p.enhance,
@@ -570,7 +577,7 @@ export class GameEngine {
       name: p.name,
       title: p.title,
       classId: p.classId,
-      skinId: p.skinId || 'classic',
+      cosmetics: normalizeEquippedCosmetics(p.classId, p.cosmetics),
       lv: p.lv,
       exp: Math.floor(p.exp),
       expMax: p.expMax,
@@ -1512,16 +1519,17 @@ export class GameEngine {
     if (this.player.action === 'sit') this.player.action = 'idle';
 
     this.audio?.playAttack?.(this.player.classId);
+    const wpnCol = getCosmeticItem(this.player.classId, 'weapon', this.player.cosmetics?.weapon)?.vfxColor;
     if (this.player.classId === 'mage') {
-      this._spawnProjectile({ kind: 'star_missile', x: this.player.x + this.player.facing * 20, y: this.player.y - 44, tx: target.x, ty: target.y - 26, speed: 580, color: '#8ef0ff', radius: 9 });
-      this._spawnVfx('magic_star', target.x, target.y - 24, '#c4f7ff', 48, this.player.facing);
+      this._spawnProjectile({ kind: 'star_missile', x: this.player.x + this.player.facing * 20, y: this.player.y - 44, tx: target.x, ty: target.y - 26, speed: 580, color: wpnCol || '#8ef0ff', radius: 9 });
+      this._spawnVfx('magic_star', target.x, target.y - 24, wpnCol || '#c4f7ff', 48, this.player.facing);
     } else if (this.player.classId === 'gunner') {
-      this._spawnProjectile({ kind: 'bullet', x: this.player.x + this.player.facing * 22, y: this.player.y - 42, tx: target.x, ty: target.y - 24, speed: 940, color: '#ffe594', radius: 5 });
-      this._spawnVfx('slash_gold', target.x, target.y - 24, '#fff0b3', 38, this.player.facing);
+      this._spawnProjectile({ kind: 'bullet', x: this.player.x + this.player.facing * 22, y: this.player.y - 42, tx: target.x, ty: target.y - 24, speed: 940, color: wpnCol || '#ffe594', radius: 5 });
+      this._spawnVfx('slash_gold', target.x, target.y - 24, wpnCol || '#fff0b3', 38, this.player.facing);
     } else {
-      this._spawnVfx(this.player.classId === 'knight' || this.player.classId === 'butler' ? 'slash_gold' : 'slash_cyan', target.x, target.y - 24, '#e6f9ff', 54, this.player.facing);
+      this._spawnVfx(this.player.classId === 'knight' || this.player.classId === 'butler' ? 'slash_gold' : 'slash_cyan', target.x, target.y - 24, wpnCol || '#e6f9ff', 54, this.player.facing);
     }
-    this._spawnHitParticles(target.x, target.y - 24, '#d9f7ff', 8);
+    this._spawnHitParticles(target.x, target.y - 24, wpnCol || '#d9f7ff', 8);
     this._dealDamageToEnemy(target, 1.0, 0);
   }
 
@@ -1984,6 +1992,8 @@ export class GameEngine {
       if (id === myId || !st) continue;
       seen.add(id);
       const ex = this.remotePlayers.get(id);
+      const rCls = st.classId || ex?.classId || 'maid';
+      const rCos = normalizeEquippedCosmetics(rCls, st.cosmetics || ex?.cosmetics);
       if (ex) {
         ex.targetX = st.x ?? ex.targetX;
         ex.targetY = st.y ?? ex.targetY;
@@ -1992,16 +2002,18 @@ export class GameEngine {
         ex.lv = st.lv || ex.lv;
         ex.enhance = st.enhance ?? ex.enhance;
         ex.awakened = Boolean(st.awakened);
-        ex.skinId = st.skinId || ex.skinId || 'classic';
+        ex.cosmetics = rCos;
         ex.mapId = st.mapId || 'angel_city';
         ex.chatText = st.chatText || '';
         ex.emoteIcon = st.emoteIcon || '';
-        ex.classId = st.classId || ex.classId;
+        ex.classId = rCls;
         ex.name = st.name || ex.name;
       } else {
+        preloadCosmeticPaths(getClassCosmeticPaths(rCls));
         this.remotePlayers.set(id, {
           ...st,
-          skinId: st.skinId || 'classic',
+          classId: rCls,
+          cosmetics: rCos,
           mapId: st.mapId || 'angel_city',
           targetX: st.x ?? PLAYER_SPAWN.x,
           targetY: st.y ?? PLAYER_SPAWN.y,
@@ -3675,36 +3687,30 @@ export class GameEngine {
       }
     }
 
-    // 角色立繪（腳底置中對齊 + 攻擊突進 + 換裝皮膚濾鏡／背飾／頭飾）
-    const skin = getSkinById(ch.skinId || 'classic');
+    // 角色立繪（V3.1 三欄位粉彩水彩紙娃娃：頭飾／衣服／武器，零 hue-rotate）
+    const cosmetics = normalizeEquippedCosmetics(ch.classId, ch.cosmetics);
+    const hasHeadgear = !getCosmeticItem(ch.classId, 'head', cosmetics.head)?.isDefault;
     const lungeX = isSelf && ch.attackAnim > 0 ? ch.attackDirX * Math.sin((ch.attackAnim / 0.28) * Math.PI) * 16 : 0;
     const lungeY = isSelf && ch.attackAnim > 0 ? ch.attackDirY * Math.sin((ch.attackAnim / 0.28) * Math.PI) * 8 : 0;
 
-    if (skin.backFx && skin.backFx !== 'none') {
-      this._renderSkinBackFx(ctx, skin.backFx, ch.x + lungeX, ch.y - bounce + lungeY);
-    }
-
-    if (img) {
-      const iw = img.naturalWidth || img.width;
-      const ih = img.naturalHeight || img.height;
-      const drawW = (iw / ih) * drawH;
-      ctx.save();
-      ctx.translate(ch.x + lungeX, ch.y - bounce + lungeY);
-      ctx.scale((ch.facing >= 0 ? 1 : -1) * squashX, squashY);
-      const hurtFilt = isSelf && ch.hurtFlash > 0.2 ? 'brightness(1.45) ' : '';
-      const skinFilt = skin.spriteFilter ? `${skin.spriteFilter} ` : '';
-      const combined = (hurtFilt + skinFilt).trim();
-      if (combined) ctx.filter = combined;
-      ctx.drawImage(img, -drawW / 2, -drawH, drawW, drawH);
-      ctx.restore();
-    }
-
-    if (skin.headgear && skin.headgear !== 'none') {
-      this._renderSkinHeadgear(ctx, skin.headgear, ch.x + lungeX, ch.y - bounce - drawH + lungeY, ch.facing >= 0 ? 1 : -1);
-    }
+    drawCharacterPaperDoll(ctx, {
+      classId: ch.classId,
+      cosmetics,
+      getCosmeticImg: getCosmeticImage,
+      fallbackImg: img,
+      x: ch.x + lungeX,
+      y: ch.y - bounce + lungeY,
+      drawH,
+      facing: ch.facing >= 0 ? 1 : -1,
+      squashX,
+      squashY,
+      attackAnim: isSelf ? ch.attackAnim : 0,
+      time: this.time,
+      hurtFlash: isSelf ? ch.hurtFlash : 0,
+    });
 
     // 頭頂名牌（半透明珍珠白＋香檳金邊＋深墨高對比文字）
-    const labelY = ch.y - drawH - (skin.headgear && skin.headgear !== 'none' ? 28 : 18);
+    const labelY = ch.y - drawH - (hasHeadgear ? 28 : 18);
     const enhTag = enhance > 0 ? ` +${enhance}` : '';
     const nameStr = `Lv.${ch.lv || 1} ${ch.name}${enhTag}`;
     ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
@@ -3727,109 +3733,6 @@ export class GameEngine {
     if (ch.emoteIcon) {
       this._renderVectorEmote(ctx, ch.emoteIcon, ch.x, labelY - (ch.chatText ? 70 : 38));
     }
-  }
-
-  _renderSkinBackFx(ctx, fxType, x, y) {
-    ctx.save();
-    ctx.translate(x, y - 48);
-    if (fxType === 'fairy_wings') {
-      const flap = Math.sin(this.time * 7) * 0.22;
-      for (const dir of [-1, 1]) {
-        ctx.save();
-        ctx.scale(dir, 1);
-        ctx.rotate(-0.18 + flap);
-        const g = ctx.createRadialGradient(18, -4, 4, 22, -4, 34);
-        g.addColorStop(0, 'rgba(200, 255, 220, 0.85)');
-        g.addColorStop(1, 'rgba(110, 232, 168, 0.12)');
-        ctx.fillStyle = g;
-        ctx.strokeStyle = '#3da873';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.ellipse(22, -6, 22, 11, -0.35, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    } else if (fxType === 'holy_wings') {
-      this._renderFlappingWings(ctx, 0, 48, 0.88, false);
-    } else {
-      const col = fxType === 'sakura' ? '#ff9ec4'
-        : fxType === 'hearts' ? '#ff6b9a'
-          : fxType === 'bubbles' ? '#7ce8ff'
-            : fxType === 'stars' ? '#d4a6ff'
-              : '#ff8a4c';
-      for (let i = 0; i < 4; i++) {
-        const a = this.time * 2.2 + (i * Math.PI) / 2;
-        const ox = Math.cos(a) * 32;
-        const oy = Math.sin(a * 1.3) * 18;
-        ctx.fillStyle = col;
-        ctx.globalAlpha = 0.78;
-        ctx.beginPath();
-        ctx.arc(ox, oy, fxType === 'bubbles' ? 4.4 : 3.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-
-  _renderSkinHeadgear(ctx, gear, x, topY, facing) {
-    ctx.save();
-    ctx.translate(x, topY + 6);
-    ctx.scale(facing, 1);
-    if (gear === 'sakura_ribbon') {
-      ctx.fillStyle = '#ff99be';
-      ctx.strokeStyle = '#8f3058';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.ellipse(-7, 0, 7, 4.2, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.ellipse(7, 0, 7, 4.2, 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#ffe694';
-      ctx.beginPath(); ctx.arc(0, 0, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    } else if (gear === 'cat_ears') {
-      ctx.fillStyle = '#5c4152';
-      ctx.strokeStyle = '#2d1c28';
-      ctx.lineWidth = 1.4;
-      for (const ex of [-11, 11]) {
-        ctx.beginPath(); ctx.moveTo(ex - 6, 4); ctx.lineTo(ex, -10); ctx.lineTo(ex + 6, 4); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#ffb5cc';
-        ctx.beginPath(); ctx.moveTo(ex - 3, 3); ctx.lineTo(ex, -5); ctx.lineTo(ex + 3, 3); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#5c4152';
-      }
-    } else if (gear === 'flower_wreath') {
-      ctx.strokeStyle = '#3b8c52';
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.ellipse(0, 2, 16, 5, 0, 0, Math.PI * 2); ctx.stroke();
-      for (const fx of [-10, -3, 4, 11]) {
-        ctx.fillStyle = fx % 2 === 0 ? '#ffe87a' : '#ffbad6';
-        ctx.beginPath(); ctx.arc(fx, 0, 3.2, 0, Math.PI * 2); ctx.fill();
-      }
-    } else if (gear === 'shell_crown') {
-      ctx.fillStyle = '#8be8ff';
-      ctx.strokeStyle = '#185c8a';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(-11, 4); ctx.lineTo(-9, -6); ctx.lineTo(-3, -1); ctx.lineTo(0, -10); ctx.lineTo(3, -1); ctx.lineTo(9, -6); ctx.lineTo(11, 4); ctx.closePath();
-      ctx.fill(); ctx.stroke();
-    } else if (gear === 'star_crown') {
-      ctx.fillStyle = '#c9a3ff';
-      ctx.strokeStyle = '#4e2680';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(-12, 4); ctx.lineTo(-6, -5); ctx.lineTo(0, -12); ctx.lineTo(6, -5); ctx.lineTo(12, 4); ctx.closePath();
-      ctx.fill(); ctx.stroke();
-    } else if (gear === 'noble_horns') {
-      ctx.fillStyle = '#f28b5e';
-      ctx.strokeStyle = '#6e2014';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(-9, 3); ctx.quadraticCurveTo(-18, -8, -10, -13); ctx.quadraticCurveTo(-7, -6, -4, 2); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(9, 3); ctx.quadraticCurveTo(18, -8, 10, -13); ctx.quadraticCurveTo(7, -6, 4, 2); ctx.closePath(); ctx.fill(); ctx.stroke();
-    } else if (gear === 'angel_halo') {
-      ctx.strokeStyle = '#ffd94a';
-      ctx.lineWidth = 3.2;
-      ctx.shadowColor = '#ffe475';
-      ctx.shadowBlur = 8;
-      ctx.beginPath(); ctx.ellipse(0, -10 + Math.sin(this.time * 4) * 2, 16, 5.2, 0, 0, Math.PI * 2); ctx.stroke();
-    }
-    ctx.restore();
   }
 
   _renderPet(ctx) {
@@ -4346,7 +4249,7 @@ export class GameEngine {
       } else if (v.type === 'slash_cyan' || v.type === 'slash_gold' || v.type === 'thrust_gold') {
         ctx.translate(v.x, v.y);
         ctx.scale(v.dir || 1, 1);
-        const col = v.type === 'slash_cyan' ? '#7ceeff' : '#ffe37a';
+        const col = v.color || (v.type === 'slash_cyan' ? '#7ceeff' : '#ffe37a');
         const r = v.radius * (0.65 + p * 0.45);
         ctx.strokeStyle = col;
         ctx.lineWidth = 14 * inv;
