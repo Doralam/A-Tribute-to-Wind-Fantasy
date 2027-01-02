@@ -30,8 +30,21 @@ import {
   ensureDailyReset,
   calcExpNeeded,
   MAX_LEVEL,
+  getRarityLabel,
+  feedPetExp,
 } from './progression.js';
 import { STORY_SCENES, getNpcQuestMarker, getGoalStatus } from './story.js';
+import {
+  SIDE_QUESTS,
+  SIDE_QUEST_MAP,
+  ensureBoardReset,
+  rollBoardQuest,
+  getSideQuestState,
+  recordSideQuestKill,
+  recordBoardPerfectDodge,
+  recordBlessingTalk,
+  calcFullQuestExp,
+} from './sideQuests.js';
 
 function getRoomFromUrl() {
   try {
@@ -58,20 +71,25 @@ async function bootstrap() {
 
   if (loadOverlay) loadOverlay.classList.add('hidden');
 
-  const { save: loadedSave, wasReset } = loadSave();
+  const { save: loadedSave, wasReset, wasMigrated } = loadSave();
   let save = loadedSave;
   save.story = save.story || {
     chapter: 0,
     unlockedCgs: [],
     completedScenes: [],
     prairieShards: 0,
+    rabbitKills: 0,
+    ch1TransitionDone: false,
     killedWolf: false,
     killedCrab: false,
     killedWyvern: false,
     killedGargoyle: false,
     lv5ToastShown: false,
   };
+  save.story.rabbitKills = save.story.rabbitKills || 0;
   save.pet = save.pet || { name: '小翼', unlocked: false, hasCrown: false, lv: 1, exp: 0, expMax: 80 };
+  ensureBoardReset(save);
+  if (wasMigrated) persistSave(save);
 
   const audio = new AudioEngine();
   let engine = null;
@@ -189,6 +207,83 @@ async function bootstrap() {
     });
   };
 
+  const claimSideQuest = (qId) => {
+    const q = SIDE_QUEST_MAP[qId];
+    if (!q) return;
+    const st = getSideQuestState(save, q);
+    if (st.status !== 'ready') return;
+    save.sideQuests.completed[q.id] = true;
+    persistSave(save);
+
+    const grantRewards = () => {
+      const fullExp = calcFullQuestExp(save.lv, q.expPct);
+      engine?.grantQuestExp(fullExp, '支線獎勵');
+      const r = q.rewards || {};
+      const parts = [`EXP +${fullExp.toLocaleString()}`];
+      if (r.redPotions) { save.redPotions = (save.redPotions || 0) + r.redPotions; parts.push(`紅水 ×${r.redPotions}`); }
+      if (r.stones) { save.stones = (save.stones || 0) + r.stones; parts.push(`強化石 ×${r.stones}`); }
+      if (r.scrolls) { save.scrolls = (save.scrolls || 0) + r.scrolls; parts.push(`防爆守護卷 ×${r.scrolls}`); }
+      if (r.gearBox) {
+        const eq = generateEquipment({ lv: save.lv, rarity: r.gearBox.rarity, slot: r.gearBox.slot });
+        addItemToBag(save, eq);
+        parts.push(`[${getRarityLabel(eq.rarity)}] ${eq.name}`);
+      }
+      if (r.petExp) {
+        feedPetExp(save, r.petExp);
+        parts.push(`小翼經驗 +${r.petExp}`);
+      }
+      if (r.blessingBuffMin) {
+        save.blessingBuffUntil = Date.now() + r.blessingBuffMin * 60000;
+        parts.push(`${r.blessingBuffMin} 分鐘攻+15%`);
+      }
+      persistSave(save);
+      engine?.syncFromSave(false);
+      ui.addChatMessage('system', '支線完成', `〈${q.title}〉已領獎：${parts.join('・')}（100% 全額經驗）`);
+      ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
+      ui.refreshModalIfOpen('side_quests');
+    };
+
+    if (q.turninScene) {
+      ui.closeModal();
+      cutscene?.play(q.turninScene, { onComplete: grantRewards });
+    } else {
+      grantRewards();
+    }
+  };
+
+  const claimBoardQuest = () => {
+    ensureBoardReset(save);
+    const bq = save.boardQuests?.active;
+    if (!bq || bq.progress < bq.target) return;
+    const fullExp = calcFullQuestExp(save.lv, bq.expPct || 0.11);
+    save.gold = (save.gold || 0) + (bq.gold || 0);
+    if (bq.stones) save.stones = (save.stones || 0) + bq.stones;
+    save.boardQuests.completedCount = Math.min(5, (save.boardQuests.completedCount || 0) + 1);
+    const doneTitle = bq.title;
+    const stoneTxt = bq.stones ? `・強化石 ×${bq.stones}` : '';
+    if (save.boardQuests.completedCount < 5) {
+      save.boardQuests.active = rollBoardQuest(save, bq.kind);
+    } else {
+      save.boardQuests.active = null;
+    }
+    engine?.grantQuestExp(fullExp, '委託獎勵');
+    persistSave(save);
+    ui.addChatMessage('system', '委託板', `完成〈${doneTitle}〉(${save.boardQuests.completedCount}/5)：EXP +${fullExp.toLocaleString()}・金幣 +${bq.gold || 0}${stoneTxt}`);
+    ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
+    ui.refreshModalIfOpen('side_quests');
+  };
+
+  const rerollBoardQuest = () => {
+    ensureBoardReset(save);
+    if ((save.boardQuests?.completedCount || 0) >= 5) return;
+    const prevKind = save.boardQuests?.active?.kind || '';
+    save.boardQuests.active = rollBoardQuest(save, prevKind);
+    persistSave(save);
+    ui.addChatMessage('system', '委託板', `已更換今日委託：〈${save.boardQuests.active.title}〉`);
+    ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
+    ui.refreshModalIfOpen('side_quests');
+  };
+
   const triggerForge = (useProtect) => {
     if (!save || ui.forgeBusy) return;
     const enh = save.enhance || 0;
@@ -297,7 +392,7 @@ async function bootstrap() {
       });
       await network.connect(roomCode, engine.getNetworkState());
 
-      ui.addChatMessage('system', '系統', '歡迎來到 V2.2《天空的最後誓言》！手動打怪 100% 經驗，內掛減半為 0.5x。');
+      ui.addChatMessage('system', '系統', '歡迎來到 V2.3《天空的最後誓言》！12 個地域支線與委託板均給 100% 全額經驗，內掛打怪 0.5x。');
       if (offlineRw) {
         ui.openModal('offline', offlineRw);
       }
@@ -305,7 +400,7 @@ async function bootstrap() {
         cutscene?.enqueue(STORY_SCENES.prologue, {
           delayMs: 500,
           onComplete: () => {
-            ui.addChatMessage('system', '序章', '請點擊右上目標條【尋路阿福】，前往廣場搵鐵匠阿福領取強化石！');
+            ui.addChatMessage('system', '序章', '請點擊目標條【搵阿福】，前往廣場搵鐵匠阿福領取強化石！');
           },
         });
       }
@@ -315,7 +410,7 @@ async function bootstrap() {
     onUseRedPotion: () => engine?.useRedPotion(false),
     onToggleAutoBot: () => {
       const on = engine?.toggleAutoBot();
-      ui.addChatMessage('system', '內掛', on ? '已開啟內掛（自動尋怪/補血；經驗減半 0.5x）' : '已關閉內掛（恢復 100% 手動經驗）');
+      ui.addChatMessage('system', '內掛', on ? '內掛中 • 0.5x EXP' : '已關內掛 • 100% EXP');
     },
     onToggleSit: () => engine?.toggleSit(),
     onTeleportMap: (mapId) => engine?.teleportToMap(mapId),
@@ -324,8 +419,34 @@ async function bootstrap() {
       if (g.npcId) {
         engine?.autoNavigateToNpc(g.npcId);
       } else {
-        engine?.autoNavigateToTarget(g.targetMapId, g.targetX, g.targetY);
+        engine?.autoNavigateToMob(g.targetMapId, g.targetMobType || null, g.targetX, g.targetY);
       }
+    },
+    onClaimSideQuest: (qId) => claimSideQuest(qId),
+    onClaimBoardQuest: () => claimBoardQuest(),
+    onRerollBoardQuest: () => rerollBoardQuest(),
+    onNavigateSideQuest: (kind, qId) => {
+      ui.closeModal();
+      if (kind === 'board') {
+        const bq = save.boardQuests?.active;
+        if (!bq) return;
+        engine?.autoNavigateToMob(bq.mapId || 'angel_city', bq.mobType || null);
+        return;
+      }
+      const q = SIDE_QUEST_MAP[qId];
+      if (!q) return;
+      const st = getSideQuestState(save, q);
+      if (q.kind === 'talk_trio') {
+        const nextNpc = q.npcs.find((id) => !save.sideQuests?.blessingTalked?.[id]) || 'lilith';
+        engine?.autoNavigateToNpc(nextNpc);
+        return;
+      }
+      if (st.status === 'ready') {
+        claimSideQuest(q.id);
+        return;
+      }
+      const nav = q.navTarget || { mapId: q.mapId, mobType: q.mobType };
+      engine?.autoNavigateToMob(nav.mapId, nav.mobType || null, nav.x, nav.y);
     },
     onCallFriends: () => {
       const rc = save.roomCode || 'ANGEL-01';
@@ -469,13 +590,25 @@ async function bootstrap() {
     onSaveNeeded: () => persistSave(save),
     onSystemMsg: (msg) => ui.addChatMessage('system', '系統', msg),
     onBroadcastLocal: (msg) => { ui.showBroadcast(msg); network?.sendBroadcast(msg); },
-    onChestSpawn: () => ui.showGoldMarquee('稀有【彩虹寶箱波利】出現！限時 25 秒捕獲必掉防爆卷！'),
+    onChestSpawn: () => ui.showGoldMarquee('彩虹寶箱波利出現！限時 25 秒捕獲必掉防爆卷！'),
+    onChestGone: (defeated) => ui.clearChestTicker(
+      defeated
+        ? '彩虹寶箱波利已被捕獲，獲得防爆卷與神裝！'
+        : '彩虹寶箱波利已逃走，靜待下一次出現。',
+    ),
+    onPerfectDodge: () => {
+      if (recordBoardPerfectDodge(save)) {
+        ui.addChatMessage('system', '委託板', '今日委託「完美閃避」已達成！可點擊【委託板】領獎！');
+      }
+      persistSave(save);
+    },
     onOpenWorldMap: () => ui.openModal('world_map'),
     onOpenBag: () => ui.openModal('bag'),
     onOpenMonument: () => ui.openModal('monument'),
     onFocusChat: () => ui.focusChat(),
     getNpcMarker: (npcId) => getNpcQuestMarker(npcId, save),
     onNpcInteract: (npcId) => {
+      // 1. 主線最高優先
       if (npcId === 'blacksmith') {
         if (!hasDone('ch1_afuk')) {
           markDone('ch1_afuk');
@@ -495,35 +628,83 @@ async function bootstrap() {
           cutscene.play(STORY_SCENES.ch1_plus3);
           return;
         }
+      }
+      if (npcId === 'sebas' && save.lv >= 20 && save.story.killedWolf && !hasDone('ch2_adv20')) {
+        triggerAdvancement20();
+        return;
+      }
+
+      // 2. 支線 sq_blessing（三人最後祝福對話）
+      const bless = recordBlessingTalk(save, npcId);
+      if (bless?.newlyTalked) {
+        persistSave(save);
+        cutscene.play(bless.scene, {
+          onComplete: () => {
+            if (bless.allThreeDone) {
+              ui.addChatMessage('system', '支線完成', '已集齊三人祝福！請於【支線／委託】領取〈三人的最後祝福〉！');
+            }
+            ui.updateHud(engine?.getHudSnapshot?.() || {}, save);
+          },
+        });
+        return;
+      }
+
+      // 3. 交付對應 NPC 嘅已完成支線
+      for (const q of SIDE_QUESTS) {
+        if (q.giver !== npcId) continue;
+        if (getSideQuestState(save, q).status === 'ready') {
+          claimSideQuest(q.id);
+          return;
+        }
+      }
+
+      // 4. 預設互動
+      if (npcId === 'blacksmith') {
         ui.openModal('forge');
         return;
       }
       if (npcId === 'sebas') {
-        if (save.lv >= 20 && save.story.killedWolf && !hasDone('ch2_adv20')) {
-          triggerAdvancement20();
-          return;
-        }
         ui.openModal('monument');
         return;
       }
       if (npcId === 'lilith') {
-        cutscene.play(STORY_SCENES.prologue);
+        if (!hasDone('prologue')) {
+          cutscene.play(STORY_SCENES.prologue);
+        } else {
+          ui.sideModalTab = 'regional';
+          ui.openModal('side_quests');
+        }
       }
     },
-    onMobKilled: (mobType) => {
+    onMobKilled: (mobType, isAuto, isElite) => {
       save.totalKills = (save.totalKills || 0) + 1;
       save.bestiary[mobType] = (save.bestiary[mobType] || 0) + 1;
       bumpBounty('kill_mobs', 1);
 
-      // 第一章草原魔力殘片（0/3）
-      if ((mobType === 'slime' || mobType === 'rabbit') && hasDone('ch1_plus3') && (save.story.prairieShards || 0) < 3) {
+      // 地域支線與每日委託板進度
+      const readyNotices = recordSideQuestKill(save, mobType, isAuto, isElite, engine.currentMapId);
+      for (const note of readyNotices) {
+        ui.addChatMessage('system', '可領獎', `${note} 已完成！可打開【支線】領取 100% 全額經驗！`);
+      }
+
+      // 第一章草原魔力殘片（0/6）與彩虹白兔（0/3 或 Lv.6+）
+      if (mobType === 'rabbit' && hasDone('ch1_plus3')) {
+        save.story.rabbitKills = (save.story.rabbitKills || 0) + 1;
+      }
+      if ((mobType === 'slime' || mobType === 'rabbit') && hasDone('ch1_plus3') && (save.story.prairieShards || 0) < 6) {
         save.story.prairieShards = (save.story.prairieShards || 0) + 1;
-        ui.addChatMessage('system', '主線收集', `拾取「草原魔力殘片」(${save.story.prairieShards}/3)`);
-        if (save.story.prairieShards >= 3 && save.lv >= 10 && !hasDone('ch1_lv10')) {
-          markDone('ch1_lv10');
-          engine.portalBurstFx();
-          cutscene.enqueue(STORY_SCENES.ch1_lv10, { delayMs: 500 });
-        }
+        ui.addChatMessage('system', '主線收集', `拾取「草原魔力殘片」(${save.story.prairieShards}/6)`);
+      }
+      if (
+        hasDone('ch1_plus3')
+        && (save.story.prairieShards || 0) >= 6
+        && ((save.story.rabbitKills || 0) >= 3 || save.lv >= 6)
+        && !hasDone('ch1_lv10')
+      ) {
+        markDone('ch1_lv10');
+        save.story.ch1TransitionDone = true;
+        engine.portalBurstFx();
+        cutscene.enqueue(STORY_SCENES.ch1_lv10, { delayMs: 500 });
       }
       // 第二章翡翠迷霧森林收編小翼
       if (mobType === 'mushroom' && save.lv >= 12 && !save.pet.unlocked && !hasDone('ch2_pet')) {
@@ -565,10 +746,11 @@ async function bootstrap() {
     onGearDropped: ({ lv, rarity }) => {
       const item = generateEquipment({ lv, rarity });
       const res = addItemToBag(save, item);
+      const rLabel = getRarityLabel(item.rarity);
       if (res.autoSalvaged) {
-        ui.addChatMessage('system', '背囊滿', `自動分解 ${item.name} 獲 ${res.gold} 金幣`);
+        ui.addChatMessage('system', '背囊滿', `自動分解 [${rLabel}] ${item.name} 獲 ${res.gold} 金幣`);
       } else {
-        ui.addChatMessage('system', '掉寶', `獲得裝備：[${item.rarity}] ${item.name}`);
+        ui.addChatMessage('system', '掉寶', `獲得裝備：[${rLabel}] ${item.name}`);
       }
       persistSave(save);
     },
@@ -588,8 +770,9 @@ async function bootstrap() {
           text: '恭喜升上 Lv.5！第 2 招華麗職業技能已解鎖！',
         });
       }
-      if (lv >= 10 && (save.story.prairieShards || 0) >= 3 && !hasDone('ch1_lv10')) {
+      if (lv >= 6 && (save.story.prairieShards || 0) >= 6 && !hasDone('ch1_lv10')) {
         markDone('ch1_lv10');
+        save.story.ch1TransitionDone = true;
         engine.portalBurstFx();
         cutscene.enqueue(STORY_SCENES.ch1_lv10, { delayMs: 500 });
       }
@@ -649,7 +832,7 @@ async function bootstrap() {
       addItemToBag(save, gear);
       bumpBounty('tower_clear', 1);
       persistSave(save);
-      ui.addChatMessage('system', '試煉塔', `通關第 ${fDef.floor} 層！獲金幣 ${fDef.reward.gold}、強化石 ×${fDef.reward.stones}、裝備 ${gear.name}`);
+      ui.addChatMessage('system', '試煉塔', `通關第 ${fDef.floor} 層！獲金幣 ${fDef.reward.gold}、強化石 ×${fDef.reward.stones}、裝備 [${getRarityLabel(gear.rarity)}] ${gear.name}`);
       engine.exitTower();
       setTimeout(() => ui.openModal('tower'), 450);
     },
@@ -660,11 +843,11 @@ async function bootstrap() {
       if (MAPS[mapId]) ui.addChatMessage('system', '傳送', `已進入 ${MAPS[mapId].name}`);
       if (mapId === 'emerald_forest' && !hasDone('ch2_enter')) {
         markDone('ch2_enter');
-        cutscene.enqueue(STORY_SCENES.ch2_enter, { delayMs: 500 });
+        cutscene.enqueue(STORY_SCENES.ch2_enter, { delayMs: 1400 });
       }
       if (mapId === 'coral_bay' && !hasDone('ch3_enter')) {
         markDone('ch3_enter');
-        cutscene.enqueue(STORY_SCENES.ch3_enter, { delayMs: 500 });
+        cutscene.enqueue(STORY_SCENES.ch3_enter, { delayMs: 1400 });
       }
     },
   });

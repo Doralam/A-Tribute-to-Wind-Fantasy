@@ -94,6 +94,8 @@ export const SVG_ICONS = {
   question: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8.5 9a3.5 3.5 0 116 2.5c-1.5 1-2.5 1.7-2.5 3.5" stroke="#ffe58f" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="19" r="1.6" fill="#fff5cc"/></svg>`,
   emoBang: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 4v10" stroke="#ffe46b" stroke-width="3.2" stroke-linecap="round"/><circle cx="12" cy="19" r="2" fill="#fff5c4"/></svg>`,
   emoGlasses: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="7" stroke="#e8faff" stroke-width="2" fill="#8ad8ff" fill-opacity=".35"/><path d="M7 9l10 6M12 3l1.2 3.2L16 7l-2.8.8L12 11l-1.2-3.2L8 7l2.8-.8L12 3z" fill="#fffbe6"/></svg>`,
+  questScroll: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M6 4h11a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2z" fill="#3bbcff" fill-opacity=".35" stroke="#ffe599" stroke-width="1.7"/><path d="M8 9h7M8 13h7M8 16.5h4.5" stroke="#e0f7ff" stroke-width="1.7" stroke-linecap="round"/><circle cx="17.5" cy="17.5" r="3" fill="#45dcff" stroke="#fff7d6" stroke-width="1.2"/></svg>`,
+  petSilhouette: `<svg viewBox="0 0 24 20" width="20" height="16" fill="none"><path d="M5 10C1.5 8 1.5 4.5 5.5 6M19 10c3.5-2 3.5-5.5-.5-4" stroke="#7ea8d8" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="12" cy="11.5" rx="6.8" ry="5.6" fill="#23375a" stroke="#7aa4d6" stroke-width="1.4"/><circle cx="9.8" cy="11.2" r="1" fill="#7ecbff" fill-opacity=".6"/><circle cx="14.2" cy="11.2" r="1" fill="#7ecbff" fill-opacity=".6"/></svg>`,
 };
 
 export const EMOTES = [
@@ -188,21 +190,21 @@ export const CLASSES = {
 
 export const CLASS_ORDER = ['maid', 'butler', 'knight', 'mage', 'gunner'];
 
-// 12 隻地圖專屬怪物 + 彩虹寶箱波利 + Lv.60 真．黃金熾天使波利王
+// 12 隻地圖專屬怪物 + 彩虹寶箱波利 + Lv.60 真．黃金熾天使波利王（V2.3 3 日節奏＋精英 def/氣場光環）
 export const MOBS = {
-  slime: { id: 'slime', name: '粉藍史萊姆', mapId: 'angel_city', lv: 2, spriteKey: 'mob_slime', maxHp: 170, atk: 12, exp: 58, goldRange: [28, 52], renderH: 56, speed: 52, isElite: false, isBoss: false, telegraph: 'none', desc: '天使城草原溫馴嘅水滴精靈' },
-  rabbit: { id: 'rabbit', name: '彩虹白兔', mapId: 'angel_city', lv: 7, spriteKey: 'mob_rabbit', maxHp: 460, atk: 24, exp: 165, goldRange: [65, 110], renderH: 62, speed: 68, isElite: false, isBoss: false, telegraph: 'circle_lunge', desc: '會蓄力紅圈撲擊嘅花環白兔' },
-  mushroom: { id: 'mushroom', name: '毒菇精靈', mapId: 'emerald_forest', lv: 13, spriteKey: 'mob_mushroom', maxHp: 1150, atk: 42, exp: 390, goldRange: [110, 175], renderH: 62, speed: 54, isElite: false, isBoss: false, telegraph: 'none', desc: '散發粉紫微光嘅森林菇精靈' },
-  wolf: { id: 'wolf', name: '翡翠巨狼', mapId: 'emerald_forest', lv: 18, spriteKey: 'mob_wolf', maxHp: 3400, atk: 68, exp: 920, goldRange: [260, 390], renderH: 88, speed: 78, isElite: true, isBoss: false, telegraph: 'circle_lunge', desc: '精英魔物：較高機率掉落藍／紫裝' },
-  starfish: { id: 'starfish', name: '泡泡海星精', mapId: 'coral_bay', lv: 23, spriteKey: 'mob_starfish', maxHp: 2800, atk: 84, exp: 1150, goldRange: [220, 340], renderH: 62, speed: 52, isElite: false, isBoss: false, telegraph: 'none', desc: '戴貝殼皇冠嘅治癒海灣海星' },
-  crab: { id: 'crab', name: '珊瑚巨蟹', mapId: 'coral_bay', lv: 28, spriteKey: 'mob_crab', maxHp: 7800, atk: 122, exp: 2650, goldRange: [520, 740], renderH: 90, speed: 64, isElite: true, isBoss: false, telegraph: 'water_ring', desc: '精英魔物：帶地上水圈預警衝擊' },
-  golem: { id: 'golem', name: '水晶魔像', mapId: 'crystal_canyon', lv: 33, spriteKey: 'mob_golem', maxHp: 6200, atk: 148, exp: 3200, goldRange: [440, 620], renderH: 68, speed: 46, isElite: false, isBoss: false, telegraph: 'none', desc: '藍水晶核心驅動嘅圓滾石像' },
-  wyvern: { id: 'wyvern', name: '紫晶飛龍', mapId: 'crystal_canyon', lv: 38, spriteKey: 'mob_wyvern', maxHp: 16500, atk: 208, exp: 7200, goldRange: [980, 1450], renderH: 96, speed: 82, isElite: true, isBoss: false, telegraph: 'circle_lunge', desc: '精英魔物：高機率掉落稀有紫裝' },
-  wisp: { id: 'wisp', name: '烈焰幽靈', mapId: 'crimson_ruins', lv: 43, spriteKey: 'mob_wisp', maxHp: 12800, atk: 245, exp: 8400, goldRange: [800, 1180], renderH: 66, speed: 66, isElite: false, isBoss: false, telegraph: 'none', desc: '戴星紋尖帽嘅落日遺跡法師' },
-  gargoyle: { id: 'gargoyle', name: '遺跡石像鬼', mapId: 'crimson_ruins', lv: 48, spriteKey: 'mob_gargoyle', maxHp: 32000, atk: 325, exp: 18500, goldRange: [1850, 2600], renderH: 102, speed: 70, isElite: true, isBoss: false, telegraph: 'circle_lunge', desc: '精英魔物：低機率掉防爆卷與聖印' },
-  guardian: { id: 'guardian', name: '墮落守衛', mapId: 'sky_altar', lv: 54, spriteKey: 'mob_guardian', maxHp: 28000, atk: 365, exp: 19200, goldRange: [1500, 2100], renderH: 74, speed: 62, isElite: false, isBoss: false, telegraph: 'circle_lunge', desc: '守衛聖光祭壇嘅墮落聖殿騎衛' },
-  angel_king: { id: 'angel_king', name: '真．黃金熾天使波利王', mapId: 'sky_altar', lv: 60, spriteKey: 'mob_angel_king', maxHp: 180000, atk: 440, exp: 160000, goldRange: [12000, 16000], renderH: 162, speed: 46, isElite: true, isBoss: true, telegraph: 'boss_suite', respawnSeconds: 60, desc: '終極世界王：三種紅圈大招，覺醒試煉首領' },
-  chest_poring: { id: 'chest_poring', name: '彩虹寶箱波利', mapId: 'all', lv: 1, spriteKey: 'mob_angel_king', maxHp: 260, atk: 0, exp: 300, goldRange: [800, 1500], renderH: 52, speed: 120, isElite: true, isBoss: false, isChest: true, telegraph: 'none', desc: '限時逃走驚喜怪：必掉防爆卷與稀有裝備！' },
+  slime: { id: 'slime', name: '粉藍史萊姆', mapId: 'angel_city', lv: 2, spriteKey: 'mob_slime', maxHp: 185, atk: 18, def: 4, exp: 28, goldRange: [12, 22], renderH: 56, speed: 52, isElite: false, isBoss: false, telegraph: 'none', desc: '天使城草原溫馴嘅水滴精靈' },
+  rabbit: { id: 'rabbit', name: '彩虹白兔', mapId: 'angel_city', lv: 7, spriteKey: 'mob_rabbit', maxHp: 520, atk: 38, def: 14, exp: 82, goldRange: [30, 52], renderH: 62, speed: 68, isElite: false, isBoss: false, telegraph: 'circle_lunge', desc: '會蓄力紅圈撲擊嘅花環白兔' },
+  mushroom: { id: 'mushroom', name: '毒菇精靈', mapId: 'emerald_forest', lv: 13, spriteKey: 'mob_mushroom', maxHp: 1350, atk: 64, def: 32, exp: 210, goldRange: [52, 88], renderH: 62, speed: 54, isElite: false, isBoss: false, telegraph: 'none', desc: '散發粉紫微光嘅森林菇精靈' },
+  wolf: { id: 'wolf', name: '翡翠巨狼', mapId: 'emerald_forest', lv: 18, spriteKey: 'mob_wolf', maxHp: 6800, atk: 118, def: 110, exp: 620, goldRange: [140, 220], renderH: 102, speed: 78, isElite: true, isBoss: false, auraColor: '#4dff9b', telegraph: 'circle_lunge', desc: '精英魔物：較高機率掉落稀有／史詩裝' },
+  starfish: { id: 'starfish', name: '泡泡海星精', mapId: 'coral_bay', lv: 23, spriteKey: 'mob_starfish', maxHp: 3400, atk: 118, def: 65, exp: 640, goldRange: [110, 175], renderH: 62, speed: 52, isElite: false, isBoss: false, telegraph: 'none', desc: '戴貝殼皇冠嘅治癒海灣海星' },
+  crab: { id: 'crab', name: '珊瑚巨蟹', mapId: 'coral_bay', lv: 28, spriteKey: 'mob_crab', maxHp: 15500, atk: 195, def: 185, exp: 1750, goldRange: [280, 420], renderH: 100, speed: 64, isElite: true, isBoss: false, auraColor: '#45d4ff', telegraph: 'water_ring', desc: '精英魔物：帶地上水圈預警衝擊' },
+  golem: { id: 'golem', name: '水晶魔像', mapId: 'crystal_canyon', lv: 33, spriteKey: 'mob_golem', maxHp: 7600, atk: 195, def: 115, exp: 1850, goldRange: [220, 330], renderH: 68, speed: 46, isElite: false, isBoss: false, telegraph: 'none', desc: '藍水晶核心驅動嘅圓滾石像' },
+  wyvern: { id: 'wyvern', name: '紫晶飛龍', mapId: 'crystal_canyon', lv: 38, spriteKey: 'mob_wyvern', maxHp: 32000, atk: 310, def: 270, exp: 4800, goldRange: [520, 780], renderH: 108, speed: 82, isElite: true, isBoss: false, auraColor: '#c77dff', telegraph: 'circle_lunge', desc: '精英魔物：高機率掉落史詩裝備' },
+  wisp: { id: 'wisp', name: '烈焰幽靈', mapId: 'crimson_ruins', lv: 43, spriteKey: 'mob_wisp', maxHp: 15800, atk: 310, def: 165, exp: 4900, goldRange: [410, 620], renderH: 66, speed: 66, isElite: false, isBoss: false, telegraph: 'none', desc: '戴星紋尖帽嘅落日遺跡法師' },
+  gargoyle: { id: 'gargoyle', name: '遺跡石像鬼', mapId: 'crimson_ruins', lv: 48, spriteKey: 'mob_gargoyle', maxHp: 58000, atk: 455, def: 360, exp: 12500, goldRange: [980, 1450], renderH: 108, speed: 70, isElite: true, isBoss: false, auraColor: '#ff5d73', telegraph: 'circle_lunge', desc: '精英魔物：低機率掉防爆卷與聖印' },
+  guardian: { id: 'guardian', name: '墮落守衛', mapId: 'sky_altar', lv: 54, spriteKey: 'mob_guardian', maxHp: 34000, atk: 450, def: 240, exp: 11500, goldRange: [800, 1180], renderH: 74, speed: 62, isElite: false, isBoss: false, telegraph: 'circle_lunge', desc: '守衛聖光祭壇嘅墮落聖殿騎衛' },
+  angel_king: { id: 'angel_king', name: '真．黃金熾天使波利王', mapId: 'sky_altar', lv: 60, spriteKey: 'mob_angel_king', maxHp: 200000, atk: 540, def: 380, exp: 110000, goldRange: [8000, 12000], renderH: 168, speed: 46, isElite: true, isBoss: true, auraColor: '#ffe052', telegraph: 'boss_suite', respawnSeconds: 60, desc: '終極世界王：三種紅圈大招，覺醒試煉首領' },
+  chest_poring: { id: 'chest_poring', name: '彩虹寶箱波利', mapId: 'all', lv: 1, spriteKey: 'mob_angel_king', maxHp: 260, atk: 0, def: 0, exp: 180, goldRange: [450, 850], renderH: 52, speed: 120, isElite: true, isBoss: false, isChest: true, telegraph: 'none', desc: '限時逃走驚喜怪：必掉防爆卷與稀有裝備！' },
 };
 
 export const BESTIARY_ORDER = ['slime', 'rabbit', 'mushroom', 'wolf', 'starfish', 'crab', 'golem', 'wyvern', 'wisp', 'gargoyle', 'guardian', 'angel_king', 'chest_poring'];
@@ -224,18 +226,18 @@ export const MAPS = {
     ambient: 'sakura',
     bgm: 'angel_city',
     portals: [
-      { id: 'to_forest', x: 1955, y: 785, targetMap: 'emerald_forest', targetPos: { x: 185, y: 715 }, label: '翡翠森林' },
+      { id: 'to_forest', x: 1955, y: 815, targetMap: 'emerald_forest', targetPos: { x: 185, y: 715 }, label: '翡翠森林' },
     ],
     mobSpawns: [
       { type: 'slime', x: 1555, y: 370 },
       { type: 'slime', x: 1645, y: 455 },
       { type: 'slime', x: 1690, y: 320 },
-      { type: 'slime', x: 1455, y: 845 },
-      { type: 'slime', x: 1590, y: 815 },
+      { type: 'slime', x: 1455, y: 865 },
+      { type: 'slime', x: 1590, y: 865 },
       { type: 'rabbit', x: 1830, y: 345 },
       { type: 'rabbit', x: 1935, y: 420 },
-      { type: 'rabbit', x: 1745, y: 840 },
-      { type: 'rabbit', x: 1875, y: 785 },
+      { type: 'rabbit', x: 1745, y: 860 },
+      { type: 'rabbit', x: 1875, y: 825 },
       { type: 'rabbit', x: 1820, y: 965 },
     ],
   },

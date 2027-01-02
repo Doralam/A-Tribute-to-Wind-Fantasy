@@ -26,7 +26,7 @@ export const FOREST_POOL_OBSTACLE = { cx: 740, cy: 330, rx: 300, ry: 115 };
 export const HERO_MONUMENT_POS = { x: 430, y: 565 };
 export const PLAYER_SPAWN = { x: 735, y: 765 };
 export const BLACKSMITH_POS = { x: STORY_NPCS.blacksmith.x, y: STORY_NPCS.blacksmith.y };
-export const BRIDGE_CENTER = { x: 1815, y: 620 };
+export const BRIDGE_CENTER = { x: 1872, y: 622 };
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -36,12 +36,18 @@ function dist(ax, ay, bx, by) {
   return Math.hypot(bx - ax, by - ay);
 }
 
+function getBrookBand(x) {
+  if (x >= 1455 && x <= 1818) return { center: 720 - (x - 1500) * 0.16, halfW: 72 };
+  if (x >= 1928 && x <= 2048) return { center: 626 - (x - 1930) * 0.42, halfW: 66 };
+  return null;
+}
+
 function brookCenterY(x) {
-  return 715 - (x - 1450) * 0.275;
+  return x <= 1872 ? 720 - (x - 1500) * 0.16 : 626 - (x - 1930) * 0.42;
 }
 
 function isOnStoneBridge(x, y) {
-  return x >= 1735 && x <= 1895 && y >= 535 && y <= 705;
+  return x >= 1815 && x <= 1930 && y >= 545 && y <= 700;
 }
 
 function segmentCrossesEllipse(ax, ay, bx, by, cx, cy, rx, ry) {
@@ -172,6 +178,7 @@ export class GameEngine {
     this.slowMoTimer = 0;
 
     this.chestTimer = 38; // 首次較快遇到驚喜，之後每 60s
+    this.suppressHintCd = 0;
     this.telegraphs = [];
     this.drops = [];
     this.floatingTexts = [];
@@ -394,7 +401,7 @@ export class GameEngine {
     const now = Date.now();
     const isSafeZone = !this.towerState?.active && isInPlazaSafe(this.currentMapId, p.x);
 
-    // 只在聖光祭壇或戰鬥中遇見精英／試煉塔王時回傳血條資訊
+    // 只在聖光祭壇或戰鬥中遇見精英／寶箱波利／試煉塔王時回傳血條資訊
     let activeBossBar = null;
     if (this.towerState?.active) {
       const tb = this.mobs.find((m) => m.alive && m.isTowerBoss);
@@ -418,19 +425,33 @@ export class GameEngine {
         alive: this.bossShared.alive,
         respawnSec: this.bossShared.alive ? 0 : Math.max(0, Math.ceil((this.bossShared.respawnAt - now) / 1000)),
       };
-    } else if (this.engagedEliteId) {
-      const el = this.mobs.find((m) => m.id === this.engagedEliteId && m.alive && m.isElite);
-      if (el && dist(p.x, p.y, el.x, el.y) < 520) {
+    } else {
+      const chest = this.mobs.find((m) => m.alive && m.isChest);
+      if (chest && (dist(p.x, p.y, chest.x, chest.y) < 780 || this.engagedEliteId === chest.id)) {
         activeBossBar = {
-          kind: 'elite',
-          name: el.isChest ? '限時驚喜 • 彩虹寶箱波利' : `精英 • ${el.name}`,
-          lv: el.lv,
-          hp: Math.max(0, Math.round(el.hp)),
-          maxHp: el.maxHp,
+          kind: 'chest',
+          name: '彩虹寶箱波利',
+          lv: chest.lv,
+          hp: Math.max(0, Math.round(chest.hp)),
+          maxHp: chest.maxHp,
+          countdownSec: Math.max(1, Math.ceil(chest.lifeLeft)),
           respawnSec: 0,
         };
-      } else {
-        this.engagedEliteId = null;
+      } else if (this.engagedEliteId) {
+        const el = this.mobs.find((m) => m.id === this.engagedEliteId && m.alive && m.isElite);
+        if (el && dist(p.x, p.y, el.x, el.y) < 520) {
+          activeBossBar = {
+            kind: el.isChest ? 'chest' : 'elite',
+            name: el.isChest ? '彩虹寶箱波利' : `精英 • ${el.name}`,
+            lv: el.lv,
+            hp: Math.max(0, Math.round(el.hp)),
+            maxHp: el.maxHp,
+            countdownSec: el.isChest ? Math.max(1, Math.ceil(el.lifeLeft)) : 0,
+            respawnSec: 0,
+          };
+        } else {
+          this.engagedEliteId = null;
+        }
       }
     }
 
@@ -467,6 +488,7 @@ export class GameEngine {
       sitting: p.action === 'sit',
       perfectDodgeSec: Math.max(0, p.perfectDodgeTimer),
       oathBuffSec: Math.max(0, this.oathBuffTimer),
+      blessingBuffSec: Math.max(0, ((this.saveRef?.blessingBuffUntil || 0) - now) / 1000),
       skillCooldowns: [...p.skillCooldowns],
       skillMaxCooldowns: [...p.skillMaxCooldowns],
       bossBar: activeBossBar,
@@ -538,6 +560,7 @@ export class GameEngine {
         hp: mDef.maxHp,
         maxHp: mDef.maxHp,
         atk: mDef.atk,
+        def: mDef.def || 0,
         exp: mDef.exp,
         alive: true,
         respawnTimer: 0,
@@ -738,6 +761,7 @@ export class GameEngine {
           hp: Math.round(mDef.maxHp * (group.hpMult || 1) * 0.65),
           maxHp: Math.round(mDef.maxHp * (group.hpMult || 1) * 0.65),
           atk: Math.round(mDef.atk * (0.75 + floorDef.floor * 0.03)),
+          def: Math.round((mDef.def || 0) * (group.isBoss ? 1.15 : 0.8)),
           exp: Math.round(mDef.exp * 0.4),
           alive: true,
           respawnTimer: 999999,
@@ -766,7 +790,7 @@ export class GameEngine {
   }
 
   // ----- 碰撞約束 -----
-  constrainPosition(x, y) {
+  constrainPosition(x, y, prevX = x, prevY = y) {
     let nx = clamp(x, 120, WORLD_W - 85);
     let ny = clamp(y, 170, WORLD_H - 65);
 
@@ -815,12 +839,14 @@ export class GameEngine {
 
       if (nx >= 1395 && ny < 175) ny = 175;
 
-      // 草原斜向小溪嚴格禁入（只留石橋 x∈[1735..1895], y∈[535..705] 通行）
-      if (nx >= 1435 && nx <= 2020 && !isOnStoneBridge(nx, ny)) {
-        const cy = brookCenterY(nx);
-        const halfW = 68;
-        if (Math.abs(ny - cy) < halfW) {
-          ny = ny < cy ? cy - halfW : cy + halfW;
+      // 草原斜向小溪嚴格禁入（只留石橋 x∈[1815..1930], y∈[545..700] 通行）
+      const band = getBrookBand(nx);
+      if (band && !isOnStoneBridge(nx, ny)) {
+        const crossed = !isOnStoneBridge(prevX, prevY)
+          && ((prevY < band.center && ny > band.center) || (prevY > band.center && ny < band.center));
+        if (Math.abs(ny - band.center) < band.halfW || crossed) {
+          const refY = prevY !== ny ? prevY : ny;
+          ny = refY <= band.center ? band.center - band.halfW : band.center + band.halfW;
         }
       }
 
@@ -884,7 +910,7 @@ export class GameEngine {
       const fromPlaza = fromX < 1265;
       const toPlaza = dest.x < 1265;
       if (fromPlaza !== toPlaza) {
-        const useNorth = fromY < 560 && dest.y < 590;
+        const useNorth = fromPlaza ? dest.y < 590 : fromY < 590;
         if (fromPlaza) {
           pts.push(useNorth ? { x: 1185, y: 350 } : { x: 1135, y: 805 });
           pts.push(useNorth ? { x: 1480, y: 355 } : { x: 1470, y: 830 });
@@ -892,12 +918,12 @@ export class GameEngine {
           pts.push(useNorth ? { x: 1480, y: 355 } : { x: 1470, y: 830 });
           pts.push(useNorth ? { x: 1185, y: 350 } : { x: 1135, y: 805 });
         }
-      } else if (fromX >= 1435 && dest.x >= 1435) {
+      } else if (fromX >= 1455 && dest.x >= 1455) {
         const fromNorth = fromY < brookCenterY(fromX);
         const toNorth = dest.y < brookCenterY(dest.x);
         if (fromNorth !== toNorth) {
-          pts.push({ x: BRIDGE_CENTER.x, y: fromNorth ? 520 : 715 });
-          pts.push({ x: BRIDGE_CENTER.x, y: toNorth ? 520 : 715 });
+          pts.push({ x: BRIDGE_CENTER.x, y: fromNorth ? 525 : 715 });
+          pts.push({ x: BRIDGE_CENTER.x, y: toNorth ? 525 : 715 });
         }
       }
     }
@@ -953,6 +979,55 @@ export class GameEngine {
     this.autoNavigateToTarget('angel_city', npc.x, npc.y + 62, () => {
       this.cb.onNpcInteract?.(npcId);
     });
+  }
+
+  autoNavigateToMob(mapId, targetMobType = null, fallbackX = null, fallbackY = null) {
+    if (!MAPS[mapId]) return;
+    if (this.towerState?.active) {
+      this.cb.onSystemMsg?.('請先完成或離開試煉塔再尋怪！');
+      return;
+    }
+    const def = MAPS[mapId];
+    const fx = fallbackX ?? def.spawn.x;
+    const fy = fallbackY ?? def.spawn.y;
+    if (mapId !== this.currentMapId) {
+      this.autoNavigateToTarget(mapId, fx, fy);
+      return;
+    }
+    this.audio?.playClick?.();
+    let pool = this._getAliveEnemies().filter((e) => !e.isChest);
+    if (targetMobType === 'angel_king') {
+      pool = this.boss && this.boss.alive ? [this.boss] : [];
+    } else if (targetMobType) {
+      const matched = pool.filter((e) => e.type === targetMobType);
+      if (matched.length > 0) pool = matched;
+    }
+    let best = null;
+    let bestD = Infinity;
+    for (const e of pool) {
+      const d = dist(this.player.x, this.player.y, e.x, e.y);
+      if (d < bestD) {
+        best = e;
+        bestD = d;
+      }
+    }
+    if (!best) {
+      this.autoNavigateToTarget(mapId, fx, fy);
+      return;
+    }
+    this.autoBot = false;
+    this.selectedTargetId = best.id;
+    this.pendingSkillIdx = null;
+    this.pathOnArrive = null;
+    if (this.player.action === 'sit') this.player.action = 'idle';
+    if (best.isElite || best.id === 'boss_angel_king') {
+      this.engagedEliteId = best.id;
+    }
+    const pts = this._buildWaypoints(this.player.x, this.player.y, best.x, best.y);
+    this.pathQueue = pts;
+    this.player.targetX = pts[0].x;
+    this.player.targetY = pts[0].y;
+    this.clickRing = { x: best.x, y: best.y, t: 0, dur: 0.7, combat: true };
   }
 
   // ----- 互動與操作 -----
@@ -1283,9 +1358,23 @@ export class GameEngine {
     const p = this.player;
     const perfectMul = p.perfectDodgeTimer > 0 ? 2.0 : 1.0;
     const oathMul = this.oathBuffTimer > 0 ? 1.25 : 1.0;
+    const blessingMul = (this.saveRef?.blessingBuffUntil || 0) > Date.now() ? 1.15 : 1.0;
+    const enemyDef = enemy.id === 'boss_angel_king' ? (MOBS.angel_king.def || 85) : (enemy.def || 0);
+    const effAtk = Math.max(p.atk * 0.28, p.atk - enemyDef * 0.55);
+
+    let suppressMul = 1.0;
+    const lvDiff = (enemy.lv || 1) - p.lv;
+    if (!enemy.isChest && lvDiff >= 5) {
+      suppressMul = Math.max(0.15, 1 - (lvDiff - 4) * 0.11);
+      if (this.suppressHintCd <= 0) {
+        this.suppressHintCd = 2.6;
+        this._spawnFloatingText(enemy.x, enemy.y - (enemy.id === 'boss_angel_king' ? 152 : 92), '等級壓制!', '#ff99a8', 1.12);
+      }
+    }
+
     const isCrit = p.perfectDodgeTimer > 0 || Math.random() < Math.min(0.95, p.crit + bonusCrit);
     const variance = 0.9 + Math.random() * 0.2;
-    const raw = Math.max(8, Math.round(p.atk * dmgMult * variance * oathMul * (isCrit ? 1.85 : 1.0) * (perfectMul > 1 ? 1.25 : 1.0)));
+    const raw = Math.max(4, Math.round(effAtk * dmgMult * variance * oathMul * blessingMul * suppressMul * (isCrit ? 1.85 : 1.0) * (perfectMul > 1 ? 1.25 : 1.0)));
 
     enemy.hurtFlash = 0.2;
     if (enemy.id !== 'boss_angel_king') {
@@ -1305,7 +1394,7 @@ export class GameEngine {
       enemy.x + (Math.random() - 0.5) * 28,
       enemy.y - (enemy.id === 'boss_angel_king' ? 128 : 68),
       isCrit ? `CRIT ${raw}!` : `${raw}`,
-      isCrit ? '#ffd954' : '#ffffff',
+      isCrit ? '#ffd954' : suppressMul < 1 ? '#ffc2cc' : '#ffffff',
       isCrit ? 1.48 : 1.12,
     );
 
@@ -1320,7 +1409,7 @@ export class GameEngine {
       // Boss 跌破 50% 血量：羽翼風暴預警＋小翼「噗扭！」全隊回血 30%＋10s 攻擊 +25%
       if (this.bossShared.hp > 0 && this.bossShared.hp <= this.bossShared.maxHp * 0.5 && !this.bossHalfTriggered) {
         this.bossHalfTriggered = true;
-        this._spawnTelegraph({ kind: 'circle', x: enemy.x, y: enemy.y, radius: 195, duration: 1.5, dmg: 450, ownerId: enemy.id });
+        this._spawnTelegraph({ kind: 'circle', x: enemy.x, y: enemy.y, radius: 195, duration: 1.5, dmg: 450, ownerId: enemy.id, attackerLv: MOBS.angel_king.lv });
         const healAmt = Math.round(p.maxHp * 0.3);
         p.hp = Math.min(p.maxHp, p.hp + healAmt);
         this.oathBuffTimer = 10;
@@ -1349,6 +1438,7 @@ export class GameEngine {
     mob.hp = 0;
     mob.respawnTimer = mob.noRespawn ? 999999 : mob.isElite ? 18 : 7.5;
     if (this.selectedTargetId === mob.id) this.selectedTargetId = null;
+    if (this.engagedEliteId === mob.id) this.engagedEliteId = null;
 
     const mDef = MOBS[mob.type] || MOBS.slime;
     const isAuto = this.autoBot;
@@ -1368,41 +1458,69 @@ export class GameEngine {
 
     if (mob.isChest) {
       // 彩虹寶箱波利：必掉防爆守護卷 ×1 ＋ 稀有紫／金裝備
-      this._spawnDrop(mob.x + 24, mob.y, 'scroll', 1, '防爆守護卷', '#d9a6ff', true);
+      this._spawnDrop(mob.x + 24, mob.y, 'scroll', 1, '防爆守護卷', '#d9a6ff', true, 'epic');
       const rar = Math.random() < 0.35 ? 'legend' : 'epic';
-      this._spawnDrop(mob.x - 24, mob.y, 'gear', { lv: this.player.lv, rarity: rar }, rar === 'legend' ? '金裝寶箱' : '紫裝寶箱', rar === 'legend' ? '#ffd966' : '#d59cff', true);
-      this.cb.onBroadcastLocal?.(`恭喜 ${this.player.name} 捕獲【彩虹寶箱波利】，獲得防爆守護卷與稀有神裝！`);
+      this._spawnDrop(
+        mob.x - 24,
+        mob.y,
+        'gear',
+        { lv: this.player.lv, rarity: rar },
+        rar === 'legend' ? '傳說裝備' : '史詩裝備',
+        rar === 'legend' ? '#ffd966' : '#d59cff',
+        true,
+        rar,
+      );
+      this.cb.onBroadcastLocal?.(`恭喜 ${this.player.name} 捕獲【彩虹寶箱波利】，獲得防爆卷與神裝！`);
+      this.cb.onChestGone?.(true);
     } else if (!mob.noRespawn) {
       // 祝福強化石掉落
-      if (Math.random() < (mob.isElite ? 0.55 : 0.24) + dropBonus * 0.4) {
-        this._spawnDrop(mob.x + 18, mob.y, 'stone', 1, '祝福強化石', '#78dcff', mob.isElite);
+      if (Math.random() < (mob.isElite ? 0.52 : 0.16) + dropBonus * 0.35) {
+        this._spawnDrop(mob.x + 18, mob.y, 'stone', 1, '祝福強化石', '#78dcff', mob.isElite, mob.isElite ? 'rare' : '');
       }
-      // 紅藥水偶爾掉落
-      if (Math.random() < 0.28) {
+      // 紅藥水掉落收緊（維持消耗與補充價值）
+      if (Math.random() < (mob.isElite ? 0.16 : 0.07)) {
         this._spawnDrop(mob.x - 18, mob.y, 'redPot', 1, '生命紅水', '#ff7b9c');
       }
       // 普通小怪唔會濫掉防爆卷；只有 Lv.45+ 精英怪極低機率掉落防爆卷／聖印
       if (mob.isElite && mob.lv >= 45) {
-        if (Math.random() < 0.08) {
-          this._spawnDrop(mob.x + 28, mob.y - 10, 'scroll', 1, '防爆守護卷', '#d9a6ff', true);
+        if (Math.random() < 0.06) {
+          this._spawnDrop(mob.x + 28, mob.y - 10, 'scroll', 1, '防爆守護卷', '#d9a6ff', true, 'epic');
         }
         if (Math.random() < 0.005) {
-          this._spawnDrop(mob.x - 28, mob.y - 10, 'seal', 1, '天使聖印', '#ffe46e', true);
+          this._spawnDrop(mob.x - 28, mob.y - 10, 'seal', 1, '天使聖印', '#ffe46e', true, 'legend');
         }
       }
-      // 裝備掉落
-      const gearChance = (mob.isElite ? 0.46 : 0.14) + dropBonus * 0.5;
+      // 裝備掉落（集中史詩／傳說於精英、寶箱波利與試煉塔）
+      const gearChance = (mob.isElite ? 0.42 : 0.08) + dropBonus * (mob.isElite ? 0.35 : 0.25);
       if (Math.random() < gearChance) {
         let rarity = 'common';
         const r = Math.random();
-        if (mob.lv >= 40 && mob.isElite && r < 0.16) rarity = 'legend';
-        else if ((mob.lv >= 20 && mob.isElite && r < 0.42) || r < 0.07) rarity = 'epic';
-        else if (mob.isElite || r < 0.36) rarity = 'rare';
-        this._spawnDrop(mob.x, mob.y + 12, 'gear', { lv: mob.lv, rarity }, rarity === 'legend' ? '金裝' : rarity === 'epic' ? '紫裝' : rarity === 'rare' ? '藍裝' : '裝備', rarity === 'legend' ? '#ffd966' : rarity === 'epic' ? '#d59cff' : '#6dd2ff', rarity === 'epic' || rarity === 'legend');
+        if (mob.isElite) {
+          if (mob.lv >= 40 && r < 0.14) rarity = 'legend';
+          else if (mob.lv >= 20 && r < 0.38) rarity = 'epic';
+          else rarity = 'rare';
+        } else {
+          if (mob.lv >= 30 && r < 0.008) rarity = 'epic';
+          else if (r < 0.10) rarity = 'rare';
+          else rarity = 'common';
+        }
+        const gearLbl = rarity === 'legend' ? '傳說裝備' : rarity === 'epic' ? '史詩裝備' : rarity === 'rare' ? '稀有裝備' : '普通裝備';
+        const gearCol = rarity === 'legend' ? '#ffd966' : rarity === 'epic' ? '#d59cff' : rarity === 'rare' ? '#6dd2ff' : '#dce6f5';
+        this._spawnDrop(mob.x, mob.y + 12, 'gear', { lv: mob.lv, rarity }, gearLbl, gearCol, rarity !== 'common', rarity);
       }
     }
 
     this.cb.onMobKilled?.(mob.type, isAuto, mob.isElite, Boolean(mob.isChest));
+
+    // 內掛零發呆：撃敗目標後即時切換下一隻最近怪物
+    if (this.autoBot) {
+      if (!isInPlazaSafe(this.currentMapId, this.player.x)) {
+        this.pathQueue = [];
+        this.pathOnArrive = null;
+      }
+      const nextTarget = this._findBestTarget(9999);
+      if (nextTarget) this.selectedTargetId = nextTarget.id;
+    }
 
     // 試煉塔清怪判定
     if (this.towerState?.active && !this.towerState.resolved) {
@@ -1440,9 +1558,9 @@ export class GameEngine {
       const isAuto = this.autoBot;
       const bossExp = isAuto ? Math.floor(MOBS.angel_king.exp * 0.5) : MOBS.angel_king.exp;
       this._grantExp(bossExp, isAuto ? '掛機 0.5x' : '世界王');
-      this._spawnDrop(bx - 36, by + 20, 'scroll', 1, '防爆守護卷', '#d9a6ff', true);
-      this._spawnDrop(bx + 36, by + 20, 'stone', 3, '強化石×3', '#78dcff', true);
-      this._spawnDrop(bx, by + 35, 'gear', { lv: 60, rarity: 'legend' }, '熾天使金裝', '#ffd966', true);
+      this._spawnDrop(bx - 36, by + 20, 'scroll', 1, '防爆守護卷', '#d9a6ff', true, 'epic');
+      this._spawnDrop(bx + 36, by + 20, 'stone', 3, '強化石×3', '#78dcff', true, 'rare');
+      this._spawnDrop(bx, by + 35, 'gear', { lv: 60, rarity: 'legend' }, '傳說裝備', '#ffd966', true, 'legend');
       setTimeout(() => {
         this.cb.onBossDefeated?.();
       }, 650);
@@ -1485,7 +1603,42 @@ export class GameEngine {
     }
   }
 
-  _spawnDrop(x, y, kind, value, label, color, isRare = false) {
+  grantQuestExp(amount, label = '支線獎勵') {
+    if (!this.saveRef || amount <= 0) return;
+    this.audio?.playSideQuestComplete?.();
+    if (this.player.lv >= MAX_LEVEL) {
+      this._spawnFloatingText(this.player.x, this.player.y - 116, `${label}・已滿級`, '#ffe866', 1.15);
+      return;
+    }
+    this.player.exp += amount;
+    this.saveRef.exp = this.player.exp;
+    this._spawnFloatingText(
+      this.player.x,
+      this.player.y - 122,
+      `EXP +${amount}`,
+      '#ffe866',
+      1.42,
+    );
+    let leveled = false;
+    while (this.player.lv < MAX_LEVEL && this.player.exp >= this.player.expMax) {
+      this.player.exp -= this.player.expMax;
+      this.player.lv += 1;
+      this.saveRef.lv = this.player.lv;
+      this.saveRef.exp = this.player.exp;
+      this.player.expMax = calcExpNeeded(this.player.lv);
+      leveled = true;
+      this.recomputeStats(true);
+      this.player.levelUpTimer = 2.0;
+      this.audio?.playLevelUp?.();
+      this._spawnFloatingText(this.player.x, this.player.y - 142, `LEVEL UP! Lv.${this.player.lv}`, '#ffe866', 1.48);
+      this._spawnVfx('levelup_pillar', this.player.x, this.player.y, '#ffe169', 95);
+      this.cb.onLevelUp?.(this.player.lv);
+    }
+    this.cb.onSaveNeeded?.();
+    this.cb.onHudUpdate?.(this.getHudSnapshot());
+  }
+
+  _spawnDrop(x, y, kind, value, label, color, isRare = false, rarity = '') {
     const pos = this.constrainPosition(x + (Math.random() - 0.5) * 30, y + (Math.random() - 0.5) * 22);
     this.drops.push({
       id: this.nextDropId++,
@@ -1494,13 +1647,19 @@ export class GameEngine {
       label,
       color,
       isRare,
+      rarity,
+      pickupDelay: (kind === 'gear' || isRare) ? 0.85 : 0.35,
       x: pos.x,
       y: pos.y,
       age: 0,
       life: 32,
       bobPhase: Math.random() * Math.PI * 2,
     });
-    this.audio?.playDrop?.(isRare);
+    if (rarity === 'rare' || rarity === 'epic' || rarity === 'legend') {
+      this.audio?.playRareDropBeam?.(rarity);
+    } else {
+      this.audio?.playDrop?.(isRare);
+    }
   }
 
   _collectDrop(d) {
@@ -1587,7 +1746,13 @@ export class GameEngine {
     const def = MAPS[this.currentMapId];
     const xBase = def.safeLeftX ? 1560 + Math.random() * 340 : 420 + Math.random() * 1160;
     const yBase = 360 + Math.random() * 480;
-    const pos = this.constrainPosition(xBase, yBase);
+    let pos = this.constrainPosition(xBase, yBase);
+    if (this.currentMapId === 'angel_city') {
+      const band = getBrookBand(pos.x);
+      if (band && Math.abs(pos.y - band.center) < band.halfW + 20) {
+        pos = this.constrainPosition(pos.x, 850);
+      }
+    }
     this.mobs.push({
       id: `chest_${this.nextMobUid++}`,
       type: 'chest_poring',
@@ -1603,6 +1768,7 @@ export class GameEngine {
       hp: Math.max(220, this.player.atk * 5),
       maxHp: Math.max(220, this.player.atk * 5),
       atk: 0,
+      def: 0,
       exp: 420,
       alive: true,
       respawnTimer: 999999,
@@ -1619,7 +1785,7 @@ export class GameEngine {
       noRespawn: true,
     });
     this.cb.onChestSpawn?.();
-    this.cb.onSystemMsg?.('地圖出現閃閃發光嘅【彩虹寶箱波利】！限時 25 秒捕獲必掉防爆卷！');
+    this.cb.onSystemMsg?.('彩虹寶箱波利出現！限時 25 秒捕獲必掉防爆卷！');
   }
 
   applyBossUpdate(state) {
@@ -1703,6 +1869,7 @@ export class GameEngine {
     if (this.mapBannerTimer > 0) this.mapBannerTimer = Math.max(0, this.mapBannerTimer - rawDt);
     if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
     if (this.oathBuffTimer > 0) this.oathBuffTimer = Math.max(0, this.oathBuffTimer - dt);
+    if (this.suppressHintCd > 0) this.suppressHintCd = Math.max(0, this.suppressHintCd - dt);
     if (this.portalBurst) {
       this.portalBurst.age += dt;
       if (this.portalBurst.age >= this.portalBurst.life) this.portalBurst = null;
@@ -1772,11 +1939,11 @@ export class GameEngine {
 
     if (!this.dialogueActive) {
       this._updatePlayerMovementAndCombat(dt);
+      this._updateMobs(dt);
+      this._updateBoss(dt);
+      this._updateTelegraphs(dt);
     }
     this._updatePet(dt);
-    this._updateMobs(dt);
-    this._updateBoss(dt);
-    this._updateTelegraphs(dt);
     this._updateDrops(dt);
     this._updateRemotePlayers(dt);
     this._updateEffects(dt);
@@ -1841,7 +2008,7 @@ export class GameEngine {
       this.selectedTargetId = null;
       this.pendingSkillIdx = null;
       if (p.action === 'sit') p.action = 'idle';
-      const next = this.constrainPosition(p.x + moveX * p.speed * dt, p.y + moveY * p.speed * dt);
+      const next = this.constrainPosition(p.x + moveX * p.speed * dt, p.y + moveY * p.speed * dt, p.x, p.y);
       p.x = next.x;
       p.y = next.y;
       p.targetX = p.x;
@@ -1858,11 +2025,12 @@ export class GameEngine {
         this.useRedPotion(true);
       }
 
-      // 優先拾取附近掉落物
+      // 優先拾取附近已完成光柱演出的掉落物
       const petR = 110 + getPetBonuses(this.saveRef?.pet).pickupBonus;
       for (let i = this.drops.length - 1; i >= 0; i--) {
-        if (dist(p.x, p.y, this.drops[i].x, this.drops[i].y) <= petR) {
-          this._collectDrop(this.drops[i]);
+        const dItem = this.drops[i];
+        if (dItem.age >= (dItem.pickupDelay ?? 0.35) && dist(p.x, p.y, dItem.x, dItem.y) <= petR) {
+          this._collectDrop(dItem);
           this.drops.splice(i, 1);
         }
       }
@@ -1873,7 +2041,7 @@ export class GameEngine {
       }
 
       if (this.pathQueue.length === 0) {
-        const nearest = this._findBestTarget(1200);
+        const nearest = this._findBestTarget(9999);
         if (nearest) {
           this.selectedTargetId = nearest.id;
           const d = dist(p.x, p.y, nearest.x, nearest.y);
@@ -1897,7 +2065,7 @@ export class GameEngine {
             this.pathQueue = this._buildWaypoints(p.x, p.y, nearest.x, nearest.y);
           } else {
             const ang = Math.atan2(nearest.y - p.y, nearest.x - p.x);
-            const next = this.constrainPosition(p.x + Math.cos(ang) * p.speed * dt, p.y + Math.sin(ang) * p.speed * dt);
+            const next = this.constrainPosition(p.x + Math.cos(ang) * p.speed * dt, p.y + Math.sin(ang) * p.speed * dt, p.x, p.y);
             p.x = next.x;
             p.y = next.y;
             p.targetX = nearest.x;
@@ -1938,7 +2106,7 @@ export class GameEngine {
           this.pathQueue = this._buildWaypoints(p.x, p.y, target.x, target.y);
         } else {
           const ang = Math.atan2(target.y - p.y, target.x - p.x);
-          const next = this.constrainPosition(p.x + Math.cos(ang) * p.speed * dt, p.y + Math.sin(ang) * p.speed * dt);
+          const next = this.constrainPosition(p.x + Math.cos(ang) * p.speed * dt, p.y + Math.sin(ang) * p.speed * dt, p.x, p.y);
           p.x = next.x;
           p.y = next.y;
           p.facing = Math.cos(ang) >= 0 ? 1 : -1;
@@ -1967,7 +2135,7 @@ export class GameEngine {
         }
       } else {
         const step = Math.min(d, p.speed * dt);
-        const next = this.constrainPosition(p.x + (dx / d) * step, p.y + (dy / d) * step);
+        const next = this.constrainPosition(p.x + (dx / d) * step, p.y + (dy / d) * step, p.x, p.y);
         p.x = next.x;
         p.y = next.y;
         p.targetX = wp.x;
@@ -2027,13 +2195,20 @@ export class GameEngine {
         m.lifeLeft -= dt;
         if (m.lifeLeft <= 0) {
           this._spawnFloatingText(m.x, m.y - 45, '寶箱波利逃走了…', '#ffe0a8', 0.9);
+          if (this.selectedTargetId === m.id) this.selectedTargetId = null;
+          if (this.engagedEliteId === m.id) this.engagedEliteId = null;
           this.mobs.splice(i, 1);
+          this.cb.onChestGone?.(false);
+          if (this.autoBot) {
+            const nextT = this._findBestTarget(9999);
+            if (nextT) this.selectedTargetId = nextT.id;
+          }
           continue;
         }
         const dToP = dist(p.x, p.y, m.x, m.y);
         if (dToP < 360) {
           const ang = Math.atan2(m.y - p.y, m.x - p.x);
-          const next = this.constrainPosition(m.x + Math.cos(ang) * 120 * dt, m.y + Math.sin(ang) * 120 * dt);
+          const next = this.constrainPosition(m.x + Math.cos(ang) * 120 * dt, m.y + Math.sin(ang) * 120 * dt, m.x, m.y);
           m.x = next.x;
           m.y = next.y;
           m.facing = Math.cos(ang) >= 0 ? 1 : -1;
@@ -2063,6 +2238,7 @@ export class GameEngine {
                 duration: 1.05,
                 dmg: Math.round((m.atk || 25) * 1.85),
                 ownerId: m.id,
+                attackerLv: m.lv,
               });
             }
           }
@@ -2071,12 +2247,23 @@ export class GameEngine {
             m.atkTimer -= dt;
             if (m.atkTimer <= 0) {
               m.atkTimer = 1.45;
-              this._damagePlayer(m.atk || 15);
+              this._damagePlayer(m.atk || 15, m.lv);
             }
           } else {
-            const ang = Math.atan2(p.y - m.y, p.x - m.x);
+            let aimX = p.x;
+            let aimY = p.y;
+            if (
+              this.currentMapId === 'angel_city'
+              && m.x >= 1455
+              && p.x >= 1455
+              && (m.y < brookCenterY(m.x)) !== (p.y < brookCenterY(p.x))
+            ) {
+              aimX = BRIDGE_CENTER.x;
+              aimY = BRIDGE_CENTER.y;
+            }
+            const ang = Math.atan2(aimY - m.y, aimX - m.x);
             const spd = (mDef?.speed || 58) * (m.isElite ? 1.15 : 1.0);
-            const next = this.constrainPosition(m.x + Math.cos(ang) * spd * dt, m.y + Math.sin(ang) * spd * dt);
+            const next = this.constrainPosition(m.x + Math.cos(ang) * spd * dt, m.y + Math.sin(ang) * spd * dt, m.x, m.y);
             m.x = next.x;
             m.y = next.y;
             m.facing = Math.cos(ang) >= 0 ? 1 : -1;
@@ -2089,14 +2276,14 @@ export class GameEngine {
       m.patrolTimer -= dt;
       if (m.patrolTimer <= 0) {
         m.patrolTimer = 2.4 + Math.random() * 2.5;
-        const pos = this.constrainPosition(m.homeX + (Math.random() - 0.5) * 130, m.homeY + (Math.random() - 0.5) * 90);
+        const pos = this.constrainPosition(m.homeX + (Math.random() - 0.5) * 130, m.homeY + (Math.random() - 0.5) * 90, m.homeX, m.homeY);
         m.patrolX = pos.x;
         m.patrolY = pos.y;
       }
       const pd = dist(m.x, m.y, m.patrolX, m.patrolY);
       if (pd > 12) {
         const ang = Math.atan2(m.patrolY - m.y, m.patrolX - m.x);
-        const next = this.constrainPosition(m.x + Math.cos(ang) * 32 * dt, m.y + Math.sin(ang) * 32 * dt);
+        const next = this.constrainPosition(m.x + Math.cos(ang) * 32 * dt, m.y + Math.sin(ang) * 32 * dt, m.x, m.y);
         m.x = next.x;
         m.y = next.y;
         m.facing = Math.cos(ang) >= 0 ? 1 : -1;
@@ -2113,7 +2300,7 @@ export class GameEngine {
       const pd = Math.hypot(pdx, pdy);
       if (pd > 0.01 && pd < 54) {
         const push = (54 - pd) * Math.min(1, dt * 8);
-        const pos = this.constrainPosition(a.x + (pdx / pd) * push, a.y + (pdy / pd) * push);
+        const pos = this.constrainPosition(a.x + (pdx / pd) * push, a.y + (pdy / pd) * push, a.x, a.y);
         a.x = pos.x;
         a.y = pos.y;
       }
@@ -2127,8 +2314,8 @@ export class GameEngine {
           const push = (46 - d) * 0.5 * Math.min(1, dt * 8);
           const nx = (dx / d) * push;
           const ny = (dy / d) * push;
-          const pa = this.constrainPosition(a.x - nx, a.y - ny);
-          const pb = this.constrainPosition(b.x + nx, b.y + ny);
+          const pa = this.constrainPosition(a.x - nx, a.y - ny, a.x, a.y);
+          const pb = this.constrainPosition(b.x + nx, b.y + ny, b.x, b.y);
           a.x = pa.x;
           a.y = pa.y;
           b.x = pb.x;
@@ -2173,12 +2360,12 @@ export class GameEngine {
           for (let i = 0; i < 5; i++) {
             const tx = i === 0 ? p.x : clamp(b.x + (Math.random() - 0.5) * 580, 420, 1620);
             const ty = i === 0 ? p.y : clamp(b.y + (Math.random() - 0.5) * 360, 320, 920);
-            this._spawnTelegraph({ kind: 'meteor', x: tx, y: ty, radius: 92, duration: 1.35, dmg: 680, ownerId: b.id });
+            this._spawnTelegraph({ kind: 'meteor', x: tx, y: ty, radius: 92, duration: 1.35, dmg: 680, ownerId: b.id, attackerLv: MOBS.angel_king.lv });
           }
         } else if (move === 1) {
           // 十字聖光雷射
           this._spawnFloatingText(b.x, b.y - 165, '✦ 十字審判雷射！', '#ffaa5e', 1.25);
-          this._spawnTelegraph({ kind: 'cross', x: b.x, y: b.y, radius: 420, halfW: 62, duration: 1.4, dmg: 820, ownerId: b.id });
+          this._spawnTelegraph({ kind: 'cross', x: b.x, y: b.y, radius: 420, halfW: 62, duration: 1.4, dmg: 820, ownerId: b.id, attackerLv: MOBS.angel_king.lv });
         } else {
           // 召喚護衛
           const extraGuards = this.mobs.filter((m) => m.alive && m.summoned).length;
@@ -2201,6 +2388,7 @@ export class GameEngine {
                 hp: Math.round(gDef.maxHp * 0.65),
                 maxHp: Math.round(gDef.maxHp * 0.65),
                 atk: gDef.atk,
+                def: gDef.def || 0,
                 exp: gDef.exp * 0.5,
                 alive: true,
                 respawnTimer: 999999,
@@ -2225,7 +2413,7 @@ export class GameEngine {
         b.atkTimer -= dt;
         if (b.atkTimer <= 0) {
           b.atkTimer = 1.65;
-          this._damagePlayer(MOBS.angel_king.atk);
+          this._damagePlayer(MOBS.angel_king.atk, MOBS.angel_king.lv);
         }
       }
     }
@@ -2238,6 +2426,7 @@ export class GameEngine {
       elapsed: 0,
       wasPlayerInside: inside,
     });
+    this.audio?.playTelegraphWarn?.();
   }
 
   _isPointInTelegraph(px, py, t) {
@@ -2260,12 +2449,12 @@ export class GameEngine {
         this._spawnVfx(t.kind === 'water_ring' ? 'frost_ring' : 'holy_burst', t.x, t.y, t.kind === 'water_ring' ? '#58cfff' : '#ff6b6b', t.kind === 'cross' ? 170 : t.radius);
         this._shake(0.18, 5);
         if (hit) {
-          this._damagePlayer(t.dmg);
+          this._damagePlayer(t.dmg, t.attackerLv || 0);
         } else if (t.wasPlayerInside && !this.autoBot) {
-          // 完美閃避：手動走出預警紅圈 -> 送 3 秒雙倍爆擊！
-          p.perfectDodgeTimer = 3.0;
+          // 完美閃避：手動走出預警紅圈 -> 送 4.5 秒雙倍爆擊！
+          p.perfectDodgeTimer = 4.5;
           this.audio?.playPerfectDodge?.();
-          this._spawnFloatingText(p.x, p.y - 115, '完美閃避！3s 雙倍爆擊', '#ffe966', 1.24);
+          this._spawnFloatingText(p.x, p.y - 115, '完美閃避！4.5s 雙倍爆擊', '#ffe966', 1.24);
           this._spawnVfx('heal_ring', p.x, p.y, '#ffe966', 64);
           this.cb.onPerfectDodge?.();
         }
@@ -2274,10 +2463,15 @@ export class GameEngine {
     }
   }
 
-  _damagePlayer(rawAtk) {
+  _damagePlayer(rawAtk, attackerLv = 0) {
+    if (this.dialogueActive) return;
     const p = this.player;
     if (p.hurtFlash > 0.25) return;
-    const dmg = Math.max(4, Math.round(rawAtk - p.def * 0.55));
+    let scaledAtk = rawAtk;
+    if (attackerLv > 0 && attackerLv - p.lv >= 5) {
+      scaledAtk = rawAtk * (1 + (attackerLv - p.lv - 4) * 0.24);
+    }
+    const dmg = Math.max(4, Math.round(scaledAtk - p.def * 0.55));
     p.hp = Math.max(0, p.hp - dmg);
     p.hurtFlash = 0.35;
     this._spawnFloatingText(p.x + (Math.random() - 0.5) * 20, p.y - 78, `-${dmg}`, '#ff6b81', 1.0);
@@ -2309,9 +2503,18 @@ export class GameEngine {
         this.drops.splice(i, 1);
         continue;
       }
-      if (dist(p.x, p.y, d.x, d.y) <= pickupR && d.age > 0.35) {
-        this._collectDrop(d);
-        this.drops.splice(i, 1);
+      if (d.age < (d.pickupDelay ?? 0.35)) continue;
+      const distP = dist(p.x, p.y, d.x, d.y);
+      if (distP <= pickupR + 85) {
+        if (distP <= 38 || (!d.isRare && d.kind !== 'gear' && distP <= pickupR)) {
+          this._collectDrop(d);
+          this.drops.splice(i, 1);
+          continue;
+        }
+        const ang = Math.atan2(p.y - d.y, p.x - d.x);
+        const step = Math.min(distP, 340 * dt);
+        d.x += Math.cos(ang) * step;
+        d.y += Math.sin(ang) * step;
       }
     }
   }
@@ -2520,14 +2723,14 @@ export class GameEngine {
       ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
-    // 地圖抵達優雅浮標
-    if (this.mapBannerTimer > 0 && this.mapBannerText) {
+    // 地圖抵達優雅浮標（與對話框錯開顯示）
+    if (this.mapBannerTimer > 0 && this.mapBannerText && !this.dialogueActive) {
       const a = Math.min(1, this.mapBannerTimer / 0.5, (2.6 - this.mapBannerTimer + 0.15) * 3);
       ctx.save();
       ctx.globalAlpha = clamp(a, 0, 1);
       const bw = Math.min(this.viewW * 0.86, 420);
       const bx = (this.viewW - bw) / 2;
-      const by = this.viewH * 0.28;
+      const by = this.viewW < 768 ? Math.max(this.viewH * 0.42, 315) : Math.max(this.viewH * 0.36, 255);
       ctx.fillStyle = 'rgba(14, 26, 54, 0.88)';
       ctx.strokeStyle = '#e6c474';
       ctx.lineWidth = 2;
@@ -2657,18 +2860,26 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // 浮動傳送名稱
+    // 浮動傳送名稱（邊界 Clamp，距離螢幕左右邊緣至少保留 12px+）
+    const labelStr = `» ${portal.label}`;
+    ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
+    const lw = Math.max(118, ctx.measureText(labelStr).width + 26);
+    const halfViewW = (this.viewW / 2) / this.cameraZoom;
+    const padWorld = 14 / this.cameraZoom;
+    const minWorldX = this.camera.x - halfViewW + lw / 2 + padWorld;
+    const maxWorldX = this.camera.x + halfViewW - lw / 2 - padWorld;
+    const clampedWorldX = minWorldX <= maxWorldX ? clamp(portal.x, minWorldX, maxWorldX) : portal.x;
+    const lx = clampedWorldX - portal.x;
     const ly = -56 + Math.sin(this.time * 3.2) * 5;
-    ctx.fillStyle = 'rgba(14, 26, 54, 0.9)';
+    ctx.fillStyle = 'rgba(14, 26, 54, 0.92)';
     ctx.strokeStyle = '#e6c474';
     ctx.lineWidth = 2;
-    this._roundRect(ctx, -64, ly - 16, 128, 30, 12);
+    this._roundRect(ctx, lx - lw / 2, ly - 16, lw, 30, 12);
     ctx.fill();
     ctx.stroke();
-    ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#9be8ff';
-    ctx.fillText(`» ${portal.label}`, 0, ly + 5);
+    ctx.fillText(labelStr, lx, ly + 5);
     ctx.restore();
   }
 
@@ -2885,6 +3096,28 @@ export class GameEngine {
       ctx.fill();
     }
 
+    // 完美閃避 4.5s 雙倍爆擊金色氣場
+    if (isSelf && ch.perfectDodgeTimer > 0) {
+      const pulse = 0.85 + Math.sin(this.time * 10) * 0.15;
+      const g = ctx.createRadialGradient(ch.x, ch.y - 44, 10, ch.x, ch.y - 44, 62 * pulse);
+      g.addColorStop(0, 'rgba(255, 245, 168, 0.56)');
+      g.addColorStop(0.55, 'rgba(255, 208, 64, 0.28)');
+      g.addColorStop(1, 'rgba(255, 208, 64, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(ch.x, ch.y - 44, 62 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 6; i++) {
+        const a = this.time * 5.2 + (i * Math.PI * 2) / 6;
+        const ox = ch.x + Math.cos(a) * 38;
+        const oy = ch.y - 42 + Math.sin(a) * 22;
+        ctx.fillStyle = '#fff4a3';
+        ctx.beginPath();
+        ctx.arc(ox, oy, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     // +10 強化或 Lv.60 覺醒熾天使：拍翼發光天使之翼！
     if (enhance >= 10 || ch.awakened) {
       this._renderFlappingWings(ctx, ch.x, ch.y - bounce, 1.0, true);
@@ -3055,18 +3288,19 @@ export class GameEngine {
     ctx.fillStyle = '#ffe58f';
     ctx.fillText(npc.name, npc.x, labelY + 2);
 
-    // 任務或鐵匠標記
+    // 任務或鐵匠標記（金色＝主線、天藍＝支線、橙＝衝裝）
     const marker = this.cb.getNpcMarker?.(npc.id);
     if (marker) {
+      const isSide = marker.type === 'side_quest' || marker.type === 'side_turnin';
       const floatY = labelY - 30 + Math.sin(this.time * 4.5) * 4;
-      ctx.fillStyle = marker.type === 'forge' ? '#ff9d3b' : '#ffe04b';
-      ctx.strokeStyle = '#5a3204';
+      ctx.fillStyle = isSide ? '#38c9ff' : marker.type === 'forge' ? '#ff9d3b' : '#ffe04b';
+      ctx.strokeStyle = isSide ? '#0a3a5e' : '#5a3204';
       ctx.lineWidth = 2;
       const mw = marker.text.length > 1 ? 52 : 34;
       this._roundRect(ctx, npc.x - mw / 2, floatY - 12, mw, 24, 10);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#261402';
+      ctx.fillStyle = isSide ? '#ffffff' : '#261402';
       ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
       ctx.fillText(marker.text, npc.x, floatY + 5);
     }
@@ -3104,11 +3338,42 @@ export class GameEngine {
       ctx.arc(mx, my - 26, 46, 0, Math.PI * 2);
       ctx.fill();
     } else if (m.isElite) {
-      ctx.strokeStyle = 'rgba(255, 195, 75, 0.75)';
-      ctx.lineWidth = 2.5;
+      const auraCol = mDef.auraColor || '#ffc34b';
+      const g = ctx.createRadialGradient(mx, my - 10, 6, mx, my - 10, 62);
+      g.addColorStop(0, auraCol);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.save();
+      ctx.globalAlpha = 0.28 + Math.sin(this.time * 4) * 0.08;
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.ellipse(mx, my, 40, 14, 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my - 4, 62, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.scale(1, 0.4);
+      ctx.rotate(this.time * 1.4);
+      ctx.strokeStyle = auraCol;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 48, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash([12, 10]);
+      ctx.rotate(-this.time * 2.5);
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 38, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI * 2) / 6;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 48, Math.sin(a) * 48, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     if (img) {
@@ -3191,51 +3456,82 @@ export class GameEngine {
 
   _renderDrop(ctx, d) {
     const bob = Math.sin(this.time * 5 + d.bobPhase) * 4;
+    const isPillar = d.isRare || d.rarity === 'rare' || d.rarity === 'epic' || d.rarity === 'legend';
+    const pillarCol = d.rarity === 'legend' ? '#ffd94a'
+      : d.rarity === 'epic' ? '#c978ff'
+        : d.rarity === 'rare' ? '#58cfff'
+          : d.color;
+    const pillarH = d.rarity === 'legend' ? 210 : d.rarity === 'epic' ? 165 : 130;
+    const pillarW = d.rarity === 'legend' ? 26 : d.rarity === 'epic' ? 22 : 18;
     ctx.save();
-    if (d.isRare) {
-      const g = ctx.createLinearGradient(d.x, d.y - 120, d.x, d.y);
+    if (isPillar) {
+      const gg = ctx.createRadialGradient(d.x, d.y, 4, d.x, d.y, pillarW * 1.45);
+      gg.addColorStop(0, pillarCol);
+      gg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = gg;
+      ctx.beginPath();
+      ctx.ellipse(d.x, d.y, pillarW * 1.45, pillarW * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const g = ctx.createLinearGradient(d.x, d.y - pillarH, d.x, d.y);
       g.addColorStop(0, 'rgba(255,255,255,0)');
-      g.addColorStop(1, d.color);
-      ctx.globalAlpha = 0.45;
+      g.addColorStop(0.75, pillarCol);
+      g.addColorStop(1, '#ffffff');
+      ctx.globalAlpha = d.rarity === 'legend' ? 0.68 : 0.52;
       ctx.fillStyle = g;
-      ctx.fillRect(d.x - 10, d.y - 120, 20, 120);
+      ctx.fillRect(d.x - pillarW / 2, d.y - pillarH, pillarW, pillarH);
       ctx.globalAlpha = 1;
     }
-    ctx.fillStyle = d.color;
+
+    ctx.fillStyle = isPillar ? pillarCol : d.color;
     ctx.strokeStyle = '#1b2640';
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(d.x, d.y - 10 + bob, d.isRare ? 11 : 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    if (d.kind === 'gear') {
+      const cy = d.y - 12 + bob;
+      const r = isPillar ? 12 : 9;
+      ctx.beginPath();
+      ctx.moveTo(d.x, cy - r);
+      ctx.lineTo(d.x + r, cy);
+      ctx.lineTo(d.x, cy + r);
+      ctx.lineTo(d.x - r, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(d.x, d.y - 10 + bob, isPillar ? 11 : 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
 
-    ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
+    ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#0f1b38';
-    ctx.strokeText(d.label, d.x, d.y - 26 + bob);
-    ctx.fillStyle = d.color;
-    ctx.fillText(d.label, d.x, d.y - 26 + bob);
+    ctx.strokeText(d.label, d.x, d.y - 28 + bob);
+    ctx.fillStyle = isPillar ? pillarCol : d.color;
+    ctx.fillText(d.label, d.x, d.y - 28 + bob);
     ctx.restore();
   }
 
   _renderSpeechBubble(ctx, x, y, text, bg) {
     ctx.save();
-    ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
+    ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
     const halfViewW = (this.viewW / 2) / this.cameraZoom;
-    const w = Math.min(230, Math.min(halfViewW * 1.85, Math.max(88, ctx.measureText(text).width + 22)));
+    const w = Math.min(280, Math.min(halfViewW * 1.88, Math.max(108, ctx.measureText(text).width + 24)));
     const minX = this.camera.x - halfViewW + w / 2 + 10;
     const maxX = this.camera.x + halfViewW - w / 2 - 10;
     const bx = clamp(x, Math.min(minX, maxX), Math.max(minX, maxX));
     ctx.fillStyle = bg || '#ffffff';
     ctx.strokeStyle = '#5a7ea8';
     ctx.lineWidth = 2;
-    this._roundRect(ctx, bx - w / 2, y - 24, w, 28, 12);
+    this._roundRect(ctx, bx - w / 2, y - 28, w, 32, 13);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#1e2c48';
     ctx.textAlign = 'center';
-    ctx.fillText(text, bx, y - 5, w - 16);
+    ctx.fillText(text, bx, y - 6, w - 18);
     ctx.restore();
   }
 

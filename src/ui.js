@@ -30,8 +30,18 @@ import {
   getTodayKey,
   canClaimAnyBounty,
   hasRedDotAlert,
+  hasBetterGearInBag,
 } from './progression.js';
 import { STORY_NPCS, STORY_CHAPTER_LIST, getGoalStatus } from './story.js';
+import {
+  SIDE_QUESTS,
+  BOARD_MAX_DAILY,
+  getSideQuestState,
+  getRecommendedSideQuests,
+  getSideQuestCompletionCount,
+  hasSideQuestAlert,
+  calcFullQuestExp,
+} from './sideQuests.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -79,10 +89,13 @@ export class GameUI {
 
     this.activeModal = null;
     this.albumTab = 'cg'; // 'cg' | 'chapters'
+    this.goalTab = 'main'; // 'main' | 'side'
+    this.sideModalTab = 'regional'; // 'regional' | 'board'
+    this._lastSideGoalSig = '';
     this.chatOpen = false;
     this.chatTab = 'normal'; // 'normal' | 'broadcast' | 'system'
     this.chatLogs = { normal: [], broadcast: [], system: [] };
-    this.latestTicker = '歡迎來到天使風色幻想 V2.2《天空的最後誓言》！';
+    this.latestTicker = '歡迎來到天使風色幻想 V2.3！支線與委託皆給 100% 全額經驗。';
     this.broadcastTimer = null;
 
     this.forgeBusy = false;
@@ -137,12 +150,13 @@ export class GameUI {
           <div class="crystal-panel status-box">
             <div class="avatar-wrap">
               <img id="hud-avatar" src="" alt="avatar" />
+              <span id="hud-enh" class="enh-avatar-badge hidden"></span>
               <div id="hud-lv" class="lv-badge">Lv.1</div>
             </div>
             <div class="status-bars">
               <div class="status-name-line">
                 <span id="hud-name">天使旅人</span>
-                <span id="hud-enh" class="enhance-pill"></span>
+                <span id="hud-title-desk" class="hud-title-desktop"></span>
                 <span class="gold-inline-pill">${SVG_ICONS.gold}<span id="hud-gold">800</span></span>
               </div>
               <div class="bar-track">
@@ -174,11 +188,22 @@ export class GameUI {
         </div>
 
         <div class="crystal-panel goal-strip">
-          <div class="goal-info">
-            <div id="goal-title" class="goal-title">${SVG_ICONS.seal}<span>序章：前往廣場搵鐵匠阿福報到</span></div>
-            <div id="goal-sub" class="goal-sub">領取強化石 ×5</div>
+          <div class="goal-head-row">
+            <div class="goal-mode-tabs">
+              <button id="goal-tab-main" class="goal-mode-btn active" type="button">主線</button>
+              <button id="goal-tab-side" class="goal-mode-btn" type="button">支線<span id="side-tab-dot" class="sky-dot hidden"></span></button>
+            </div>
+            <button id="btn-open-board" class="side-mini-btn" style="min-height:28px;padding:2px 9px;font-size:12px;" type="button">委託板</button>
           </div>
-          <button id="btn-goal-nav" class="goal-nav-btn" type="button">自動尋路</button>
+          <div id="goal-main-pane" class="goal-main-body">
+            <div class="goal-info">
+              <div id="goal-title" class="goal-title">${SVG_ICONS.seal}<span>序章：前往廣場搵鐵匠阿福報到</span></div>
+              <div id="goal-sub" class="goal-sub">領取強化石 ×5</div>
+              <div id="goal-pet-hook" class="pet-hook-row hidden"></div>
+            </div>
+            <button id="btn-goal-nav" class="goal-nav-btn" type="button">自動尋路</button>
+          </div>
+          <div id="goal-side-pane" class="side-mini-list hidden"></div>
         </div>
 
         <div id="tower-hud" class="crystal-panel tower-hud-strip hidden">
@@ -199,10 +224,17 @@ export class GameUI {
           </div>
         </div>
 
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div class="hud-util-row">
+          <button id="online-pill" class="online-pill" type="button" aria-label="複製邀請連結">
+            <span class="online-dot"></span>
+            <span id="online-pill-text">ANGEL-01 • 1人</span>
+          </button>
           <div id="dodge-pill" class="dodge-buff-pill hidden">完美閃避 • 2×爆擊</div>
           <div id="oath-pill" class="oath-buff-pill hidden">誓言庇護 • 攻+25%</div>
+          <div id="blessing-pill" class="blessing-buff-pill hidden">三人祝福 • 攻+15%</div>
         </div>
+
+        <div id="side-toast-layer" class="side-toast-slot"></div>
       </div>
 
       <div id="bottom-dock" class="bottom-dock hidden">
@@ -239,6 +271,7 @@ export class GameUI {
           </button>
           <button class="act-btn" id="act-bag" type="button">
             ${SVG_ICONS.bag}<span class="act-label">背囊</span>
+            <span id="bag-red-dot" class="red-dot hidden"></span>
           </button>
           <button class="act-btn" id="act-forge" type="button">
             ${SVG_ICONS.forge}<span class="act-label">衝裝</span>
@@ -249,7 +282,6 @@ export class GameUI {
       <div id="chat-sheet" class="crystal-panel chat-sheet hidden"></div>
       <div id="modal-layer"></div>
       <div id="avg-layer"></div>
-      <div id="side-toast-layer"></div>
       <div id="login-layer"></div>
     `;
 
@@ -258,7 +290,34 @@ export class GameUI {
     this.root.querySelector('#btn-goal-nav').addEventListener('click', () => this.cb.onGoalNavigate?.());
     this.root.querySelector('#btn-tower-exit').addEventListener('click', () => this.cb.onExitTower?.());
     this.root.querySelector('#btn-call-friends').addEventListener('click', () => this.cb.onCallFriends?.());
+    this.root.querySelector('#online-pill').addEventListener('click', () => this.cb.onCallFriends?.());
     this.root.querySelector('#chat-ticker').addEventListener('click', () => this.toggleChat());
+
+    this.root.querySelector('#goal-tab-main').addEventListener('click', () => {
+      this.audio?.playClick?.();
+      this.goalTab = 'main';
+      if (this.lastHud) this.updateHud(this.lastHud, this.lastSave);
+    });
+    this.root.querySelector('#goal-tab-side').addEventListener('click', () => {
+      this.audio?.playClick?.();
+      this.goalTab = 'side';
+      this._lastSideGoalSig = '';
+      if (this.lastHud) this.updateHud(this.lastHud, this.lastSave);
+    });
+    this.root.querySelector('#btn-open-board').addEventListener('click', () => {
+      this.sideModalTab = 'board';
+      this.openModal('side_quests');
+    });
+    this.root.querySelector('#goal-side-pane').addEventListener('click', (e) => {
+      const sqClaim = e.target.closest('[data-sq-claim]');
+      if (sqClaim) { this.cb.onClaimSideQuest?.(sqClaim.dataset.sqClaim); return; }
+      const sqNav = e.target.closest('[data-sq-nav]');
+      if (sqNav) { this.cb.onNavigateSideQuest?.('side', sqNav.dataset.sqNav); return; }
+      const bqClaim = e.target.closest('[data-bq-claim]');
+      if (bqClaim) { this.cb.onClaimBoardQuest?.(); return; }
+      const bqNav = e.target.closest('[data-bq-nav]');
+      if (bqNav) { this.cb.onNavigateSideQuest?.('board', null); }
+    });
 
     for (let i = 0; i < 3; i++) {
       this.root.querySelector(`#act-sk-${i}`).addEventListener('click', () => this.cb.onUseSkill?.(i));
@@ -359,7 +418,7 @@ export class GameUI {
             </section>
 
             <section class="cover-form-col">
-              ${wasReset ? `<div class="cover-reset-note">已升級至 V2.2《天空的最後誓言》，舊存檔已重置為全新 Lv.1！</div>` : ''}
+              ${wasReset ? `<div class="cover-reset-note">已升級至 V2.3《天空的最後誓言》，舊存檔已重置為全新 Lv.1！</div>` : ''}
 
               <label for="login-name" class="cover-label">角色暱稱</label>
               <input id="login-name" class="text-input cover-input" maxlength="14" placeholder="輸入角色暱稱（例：星之羽）" value="${esc(defaultSave.name || '')}" />
@@ -534,8 +593,14 @@ export class GameUI {
       av.src = this.portraits[hud.classId] || '';
     }
     this.root.querySelector('#hud-lv').textContent = `Lv.${hud.lv}`;
-    this.root.querySelector('#hud-name').textContent = `${hud.name}・${hud.title}`;
-    this.root.querySelector('#hud-enh').textContent = hud.enhance > 0 ? `+${hud.enhance}` : '';
+    this.root.querySelector('#hud-name').textContent = hud.name || '天使旅人';
+    const titleDesk = this.root.querySelector('#hud-title-desk');
+    if (titleDesk) titleDesk.textContent = hud.title ? `・${hud.title}` : '';
+    const enhEl = this.root.querySelector('#hud-enh');
+    if (enhEl) {
+      enhEl.textContent = hud.enhance > 0 ? `+${hud.enhance}` : '';
+      enhEl.classList.toggle('hidden', !(hud.enhance > 0));
+    }
     const goldEl = this.root.querySelector('#hud-gold');
     if (goldEl) goldEl.textContent = Math.floor(hud.gold || 0).toLocaleString();
 
@@ -552,22 +617,79 @@ export class GameUI {
     this.root.querySelector('#hud-map-name').textContent = hud.shortMapName;
     this.root.querySelector('#hud-map-rec').textContent = hud.tower?.active ? `試煉塔${hud.tower.floor}F` : hud.recText;
 
+    const sideAlert = hasSideQuestAlert(s);
     const redDot = this.root.querySelector('#menu-red-dot');
-    redDot.classList.toggle('hidden', !hasRedDotAlert(s));
+    redDot.classList.toggle('hidden', !(hasRedDotAlert(s) || sideAlert));
+    const bagDot = this.root.querySelector('#bag-red-dot');
+    if (bagDot) bagDot.classList.toggle('hidden', !hasBetterGearInBag(s));
+    const sideTabDot = this.root.querySelector('#side-tab-dot');
+    if (sideTabDot) sideTabDot.classList.toggle('hidden', !sideAlert);
 
-    // 第 2 行目標條（主線章節 ＋ 最近小目標）
-    if (s) {
-      const g = getGoalStatus(s, hud.mapId);
-      const gt = this.root.querySelector('#goal-title');
-      gt.innerHTML = `${SVG_ICONS.seal}<span>${esc(g.title)}</span>`;
-      const gs = this.root.querySelector('#goal-sub');
-      if (gs) gs.textContent = g.detail || '';
-      const btn = this.root.querySelector('#btn-goal-nav');
-      btn.textContent = g.btnText;
-      btn.classList.toggle('ready', g.ready);
+    const onlineTxt = this.root.querySelector('#online-pill-text');
+    if (onlineTxt) {
+      onlineTxt.textContent = `${this.lastNetwork.roomCode || 'ANGEL-01'} • ${hud.onlineCount || 1}人`;
     }
 
-    // 第 3 行：試煉塔倒數／Boss 血條／完美閃避／誓言庇護
+    // 第 2 行目標條（主線 / 支線切換）
+    const mainTabBtn = this.root.querySelector('#goal-tab-main');
+    const sideTabBtn = this.root.querySelector('#goal-tab-side');
+    const mainPane = this.root.querySelector('#goal-main-pane');
+    const sidePane = this.root.querySelector('#goal-side-pane');
+    const isSide = this.goalTab === 'side';
+    mainTabBtn?.classList.toggle('active', !isSide);
+    sideTabBtn?.classList.toggle('active', isSide);
+    mainPane?.classList.toggle('hidden', isSide);
+    sidePane?.classList.toggle('hidden', !isSide);
+
+    if (s) {
+      if (!isSide) {
+        const g = getGoalStatus(s, hud.mapId);
+        const gt = this.root.querySelector('#goal-title');
+        gt.innerHTML = `${SVG_ICONS.seal}<span>${esc(g.title)}</span>`;
+        const gs = this.root.querySelector('#goal-sub');
+        if (gs) gs.textContent = g.detail || '';
+        const hookEl = this.root.querySelector('#goal-pet-hook');
+        if (hookEl) {
+          if (g.petHook) {
+            hookEl.classList.remove('hidden');
+            hookEl.innerHTML = `${SVG_ICONS.petSilhouette}<span>救出小翼：Lv.${g.petHook.lv} / ${g.petHook.targetLv}</span>`;
+          } else {
+            hookEl.classList.add('hidden');
+          }
+        }
+        const btn = this.root.querySelector('#btn-goal-nav');
+        btn.textContent = g.btnText;
+        btn.classList.toggle('ready', g.ready);
+      } else if (sidePane) {
+        const recs = getRecommendedSideQuests(s, hud.mapId);
+        const sig = JSON.stringify(recs.map((r) => [r.kind, r.quest.id, r.status, r.progress, r.target]));
+        if (sig !== this._lastSideGoalSig) {
+          this._lastSideGoalSig = sig;
+          if (recs.length === 0) {
+            sidePane.innerHTML = `<div class="side-mini-row"><div class="side-mini-meta"><div class="side-mini-title">當前支線與今日委託已全部完成！</div></div></div>`;
+          } else {
+            sidePane.innerHTML = recs.map((r) => {
+              const pct = Math.min(100, Math.round((r.progress / Math.max(1, r.target)) * 100));
+              const isReady = r.status === 'ready';
+              const tag = r.kind === 'board' ? '[委託]' : '[支線]';
+              const btnAttr = r.kind === 'board'
+                ? (isReady ? 'data-bq-claim="1"' : 'data-bq-nav="1"')
+                : (isReady ? `data-sq-claim="${esc(r.quest.id)}"` : `data-sq-nav="${esc(r.quest.id)}"`);
+              return `
+                <div class="side-mini-row">
+                  <div class="side-mini-meta">
+                    <div class="side-mini-title">${tag} ${esc(r.quest.title)} (${Math.min(r.progress, r.target)}/${r.target})</div>
+                    <div class="side-mini-bar"><div style="width:${pct}%"></div></div>
+                  </div>
+                  <button class="side-mini-btn ${isReady ? 'claim' : ''}" ${btnAttr} type="button">${isReady ? '領獎' : '尋路'}</button>
+                </div>`;
+            }).join('');
+          }
+        }
+      }
+    }
+
+    // 第 3 行：試煉塔倒數／Boss 血條／完美閃避／誓言庇護／三人祝福
     const towerHud = this.root.querySelector('#tower-hud');
     if (hud.tower?.active) {
       towerHud.classList.remove('hidden');
@@ -582,8 +704,12 @@ export class GameUI {
       bossPanel.classList.remove('hidden');
       const bp = hud.bossBar;
       const pct = Math.max(0, Math.min(100, (bp.hp / Math.max(1, bp.maxHp)) * 100));
-      this.root.querySelector('#boss-name').innerHTML = `${SVG_ICONS.skull}<span>Lv.${bp.lv} ${esc(bp.name)}</span>`;
-      this.root.querySelector('#boss-hp-text').textContent = bp.respawnSec > 0 ? `${bp.respawnSec}s 重生` : `${bp.hp.toLocaleString()}/${bp.maxHp.toLocaleString()}`;
+      this.root.querySelector('#boss-name').innerHTML = `${bp.kind === 'chest' ? SVG_ICONS.bolt : SVG_ICONS.skull}<span>Lv.${bp.lv} ${esc(bp.name)}</span>`;
+      this.root.querySelector('#boss-hp-text').textContent = bp.respawnSec > 0
+        ? `${bp.respawnSec}s 重生`
+        : bp.kind === 'chest'
+          ? `剩餘 ${bp.countdownSec}s • ${bp.hp}/${bp.maxHp}`
+          : `${bp.hp.toLocaleString()}/${bp.maxHp.toLocaleString()}`;
       this.root.querySelector('#boss-hp-fill').style.width = `${bp.respawnSec > 0 ? 0 : pct}%`;
       if (callBtn) callBtn.classList.toggle('hidden', bp.kind !== 'world');
     } else {
@@ -606,6 +732,16 @@ export class GameUI {
         oathPill.textContent = `誓言庇護 攻+25% (${hud.oathBuffSec.toFixed(1)}s)`;
       } else {
         oathPill.classList.add('hidden');
+      }
+    }
+
+    const blessPill = this.root.querySelector('#blessing-pill');
+    if (blessPill) {
+      if (hud.blessingBuffSec > 0) {
+        blessPill.classList.remove('hidden');
+        blessPill.textContent = `三人祝福 攻+15% (${Math.ceil(hud.blessingBuffSec / 60)}m)`;
+      } else {
+        blessPill.classList.add('hidden');
       }
     }
 
@@ -639,6 +775,15 @@ export class GameUI {
     autoBtn.classList.toggle('auto-on', Boolean(hud.autoBot));
     this.root.querySelector('#auto-half-pill').classList.toggle('hidden', !hud.autoBot);
     this.root.querySelector('#chat-ticker-text').textContent = this.latestTicker;
+  }
+
+  clearChestTicker(msg) {
+    if (this.latestTicker && this.latestTicker.includes('彩虹寶箱波利')) {
+      this.latestTicker = msg;
+      const ticker = this.root.querySelector('#chat-ticker-text');
+      if (ticker) ticker.textContent = msg;
+    }
+    this.addChatMessage('system', '系統', msg);
   }
 
   setNetworkInfo(info) {
@@ -793,6 +938,7 @@ export class GameUI {
     if (this.activeModal === 'pet') return this._renderPetModal();
     if (this.activeModal === 'bestiary') return this._renderBestiaryModal();
     if (this.activeModal === 'album') return this._renderAlbumModal();
+    if (this.activeModal === 'side_quests') return this._renderSideQuestsModal();
     if (this.activeModal === 'network') return this._renderNetworkModal();
     if (this.activeModal === 'monument') return this._renderMonumentModal();
     if (this.activeModal === 'offline' && payload) return this._renderOfflineModal(payload);
@@ -833,6 +979,7 @@ export class GameUI {
   _renderMenuDrawer() {
     const s = this.lastSave;
     const bountyDot = canClaimAnyBounty(s);
+    const sideDot = hasSideQuestAlert(s);
     const sweepDot = s?.tower?.highestCleared > 0 && s?.tower?.sweepDate !== getTodayKey();
     const muted = this.audio?.isMuted?.();
     const body = this._wrapModal(SVG_ICONS.menu, '天使城選單', `
@@ -842,6 +989,7 @@ export class GameUI {
         <span>防爆卷：<strong style="color:#d9a6ff;">${s?.scrolls || 0}</strong></span>
       </div>
       <div class="menu-grid">
+        <button class="menu-tile" data-act="side_quests" type="button">${SVG_ICONS.questScroll}<span>支線／委託</span>${sideDot ? '<span class="tile-sky-dot"></span>' : ''}</button>
         <button class="menu-tile" data-act="album" type="button">${SVG_ICONS.album}<span>劇情相簿</span></button>
         <button class="menu-tile" data-act="bounty" type="button">${SVG_ICONS.bounty}<span>每日懸賞</span>${bountyDot ? '<span class="red-dot"></span>' : ''}</button>
         <button class="menu-tile" data-act="tower" type="button">${SVG_ICONS.tower}<span>試煉塔</span>${sweepDot ? '<span class="red-dot"></span>' : ''}</button>
@@ -851,7 +999,7 @@ export class GameUI {
         <button class="menu-tile" data-act="sound" type="button">${muted ? SVG_ICONS.soundOff : SVG_ICONS.soundOn}<span>${muted ? '開啟音效' : '靜音開關'}</span></button>
         <button class="menu-tile" data-act="monument" type="button">${SVG_ICONS.trophy}<span>英雄碑</span></button>
         <button class="menu-tile" data-act="sit" type="button">${SVG_ICONS.wing}<span>坐下回魔</span></button>
-        <button class="menu-tile" data-act="reset" type="button" style="grid-column:span 3;min-height:54px;flex-direction:row;">${SVG_ICONS.reset}<span style="color:#ff9db0;">重設遊戲進度（從 Lv.1 重開）</span></button>
+        <button class="menu-tile" data-act="reset" type="button" style="grid-column:span 2;min-height:78px;flex-direction:row;">${SVG_ICONS.reset}<span style="color:#ff9db0;">重設進度</span></button>
       </div>
     `);
     body.querySelectorAll('.menu-tile').forEach((btn) => {
@@ -863,6 +1011,105 @@ export class GameUI {
         this.openModal(a);
       });
     });
+  }
+
+  _renderSideQuestsModal() {
+    const s = this.lastSave;
+    const doneCount = getSideQuestCompletionCount(s);
+    const bqState = s?.boardQuests || { dateKey: getTodayKey(), completedCount: 0, maxDaily: BOARD_MAX_DAILY, active: null };
+    const bDone = bqState.completedCount || 0;
+    const bMax = bqState.maxDaily || BOARD_MAX_DAILY;
+    const tab = this.sideModalTab || 'regional';
+
+    const regionalHtml = MAP_ORDER.map((mId) => {
+      const list = SIDE_QUESTS.filter((q) => q.mapId === mId);
+      if (!list.length) return '';
+      const mapLabel = MAPS[mId]?.shortName || mId;
+      return `
+        <div class="sq-map-head">${esc(mapLabel)}</div>
+        ${list.map((q) => {
+          const st = getSideQuestState(s, q);
+          const pct = Math.min(100, Math.round((st.progress / Math.max(1, q.target)) * 100));
+          const fullExp = calcFullQuestExp(s?.lv || 1, q.expPct);
+          let actionHtml = '';
+          if (st.status === 'done') {
+            actionHtml = `<button class="btn-secondary" style="min-height:40px;padding:4px 10px;" disabled type="button">已完成</button>`;
+          } else if (st.status === 'locked') {
+            actionHtml = `<button class="btn-secondary" style="min-height:40px;padding:4px 10px;" disabled type="button">Lv.${q.unlockLv}</button>`;
+          } else if (st.status === 'ready') {
+            actionHtml = `<button class="btn-primary" style="min-height:42px;padding:4px 12px;" data-sq-claim="${esc(q.id)}" type="button">領獎</button>`;
+          } else {
+            actionHtml = `<button class="side-mini-btn" style="min-height:42px;padding:4px 12px;" data-sq-nav="${esc(q.id)}" type="button">尋路</button>`;
+          }
+          return `
+            <div class="sq-card ${st.status}">
+              <div style="flex:1 1 auto;min-width:0;">
+                <div style="font-size:15px;font-weight:900;color:${st.status === 'ready' ? '#ffe875' : '#e8f6ff'};">${esc(q.title)} <span style="font-size:12px;color:#8ee8ff;">(Lv.${q.unlockLv}+)</span></div>
+                <div style="font-size:13px;color:#c6d9f5;margin-top:2px;">${esc(q.shortGoal)}（${Math.min(st.progress, q.target)}/${q.target}）</div>
+                <div style="font-size:12px;color:#ffd966;margin-top:2px;">全額 EXP +${fullExp.toLocaleString()} • ${esc(q.rewardText)}</div>
+                <div class="sq-progress"><div class="sq-progress-fill" style="width:${pct}%"></div></div>
+              </div>
+              ${actionHtml}
+            </div>`;
+        }).join('')}
+      `;
+    }).join('');
+
+    const bq = bqState.active;
+    const bqPct = bq ? Math.min(100, Math.round((bq.progress / Math.max(1, bq.target)) * 100)) : 100;
+    const bqReady = bq && bq.progress >= bq.target;
+    const bqExp = bq ? calcFullQuestExp(s?.lv || 1, bq.expPct || 0.11) : 0;
+
+    const boardHtml = `
+      <div class="board-hero-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <span style="font-size:15px;font-weight:900;color:#8ee8ff;">冒險者每日委託板 (${esc(bqState.dateKey)})</span>
+          <span style="font-size:14px;font-weight:900;color:#ffe599;">${bDone}/${bMax}</span>
+        </div>
+        ${bDone >= bMax || !bq ? `
+          <div style="text-align:center;padding:18px 8px;color:#d6f5ff;font-size:15px;font-weight:800;">
+            今日 ${bMax}/${bMax} 委託已全部完成！聽日重置再接新單吧～
+          </div>` : `
+          <div style="font-size:17px;font-weight:900;color:#ffe694;">${esc(bq.title)}</div>
+          <div style="font-size:14px;color:#d6e9ff;margin-top:4px;">${esc(bq.shortGoal)}（${Math.min(bq.progress, bq.target)}/${bq.target}）</div>
+          <div style="font-size:13px;color:#ffd966;margin-top:4px;">獎勵：100% 全額 EXP +${bqExp.toLocaleString()}・金幣 +${bq.gold || 0}${bq.stones ? `・強化石 ×${bq.stones}` : ''}</div>
+          <div class="sq-progress" style="height:10px;margin:10px 0 12px;"><div class="sq-progress-fill" style="width:${bqPct}%"></div></div>
+          <div style="display:flex;gap:8px;">
+            ${bqReady
+              ? `<button id="board-claim-btn" class="btn-primary" style="flex:1;" type="button">領取獎勵</button>`
+              : `<button id="board-nav-btn" class="side-mini-btn" style="flex:1;min-height:46px;font-size:15px;" type="button">自動尋路</button>`}
+            <button id="board-reroll-btn" class="btn-secondary" style="white-space:nowrap;" type="button">換一題</button>
+          </div>
+        `}
+      </div>
+      <div style="font-size:13px;color:#c6d9f5;line-height:1.5;">
+        提示：所有支線與委託板派發嘅經驗均為 <strong style="color:#ffe599;">100% 全額數值</strong>，不受內掛 0.5x 減半影響！
+      </div>
+    `;
+
+    const body = this._wrapModal(SVG_ICONS.questScroll, '地域支線與冒險者委託板', `
+      <div class="album-tabs">
+        <button class="album-tab ${tab === 'regional' ? 'active' : ''}" data-sqtab="regional" type="button">地圖支線 (${doneCount}/${SIDE_QUESTS.length})</button>
+        <button class="album-tab ${tab === 'board' ? 'active' : ''}" data-sqtab="board" type="button">委託板 (${bDone}/${bMax})</button>
+      </div>
+      ${tab === 'regional' ? regionalHtml : boardHtml}
+    `);
+
+    body.querySelectorAll('[data-sqtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.sideModalTab = btn.dataset.sqtab;
+        this._renderSideQuestsModal();
+      });
+    });
+    body.querySelectorAll('[data-sq-claim]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onClaimSideQuest?.(btn.dataset.sqClaim));
+    });
+    body.querySelectorAll('[data-sq-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onNavigateSideQuest?.('side', btn.dataset.sqNav));
+    });
+    body.querySelector('#board-claim-btn')?.addEventListener('click', () => this.cb.onClaimBoardQuest?.());
+    body.querySelector('#board-nav-btn')?.addEventListener('click', () => this.cb.onNavigateSideQuest?.('board', null));
+    body.querySelector('#board-reroll-btn')?.addEventListener('click', () => this.cb.onRerollBoardQuest?.());
   }
 
   _renderBagModal() {
@@ -1226,7 +1473,7 @@ export class GameUI {
     const body = this._wrapModal(SVG_ICONS.auto, '離線掛機收益結算（0.5x 減半）', `
       <div style="text-align:center;margin-bottom:12px;">
         <div style="font-size:15px;color:#c6d9f5;">離線時間：<strong style="color:#ffe599;">${hrs} 小時 ${mins} 分鐘</strong>${rw.capped ? '（已達 12h 上限）' : ''}</div>
-        <div style="font-size:13px;color:#ffbe76;margin-top:4px;">依 V2.2 平衡規則，離線經驗按 0.5x 減半倍率計算</div>
+        <div style="font-size:13px;color:#ffbe76;margin-top:4px;">依 V2.3 平衡規則，離線經驗按 0.5x 減半倍率計算</div>
       </div>
       <div class="cost-grid">
         <div class="cost-pill"><span>經驗值</span><strong style="color:#ffe599;">+${rw.exp.toLocaleString()}</strong></div>

@@ -13,7 +13,12 @@
 
 import { CLASSES, CLASS_TIERS, MAP_ORDER, MAPS, MOBS } from './assetManifest.js';
 
-export const SAVE_VERSION = 'v2.2_full_story_cg';
+export const SAVE_VERSION = 'v2.3_sidequests_polish';
+const COMPATIBLE_VERSIONS = new Set([
+  'v2.0_6maps_reset',
+  'v2.2_full_story_cg',
+  'v2.3_sidequests_polish',
+]);
 export const MAX_LEVEL = 60;
 export const BAG_LIMIT = 30;
 export const REQUIRED_SEALS = 3;
@@ -27,11 +32,15 @@ const LEGACY_KEYS = [
 ];
 
 export const RARITY_META = {
-  common: { id: 'common', label: '白裝', color: '#e2ecfa', bg: 'rgba(148,163,184,0.2)', mult: 1.0, petExp: 20, sellGold: 35 },
-  rare: { id: 'rare', label: '藍裝', color: '#6dd2ff', bg: 'rgba(56,189,248,0.22)', mult: 1.32, petExp: 55, sellGold: 95 },
-  epic: { id: 'epic', label: '紫裝', color: '#d59cff', bg: 'rgba(192,132,252,0.24)', mult: 1.72, petExp: 140, sellGold: 220 },
-  legend: { id: 'legend', label: '金裝', color: '#ffd966', bg: 'rgba(250,204,21,0.25)', mult: 2.25, petExp: 320, sellGold: 520 },
+  common: { id: 'common', label: '普通', color: '#e2ecfa', bg: 'rgba(148,163,184,0.2)', mult: 1.0, petExp: 20, sellGold: 22 },
+  rare: { id: 'rare', label: '稀有', color: '#6dd2ff', bg: 'rgba(56,189,248,0.22)', mult: 1.32, petExp: 55, sellGold: 62 },
+  epic: { id: 'epic', label: '史詩', color: '#d59cff', bg: 'rgba(192,132,252,0.24)', mult: 1.72, petExp: 140, sellGold: 150 },
+  legend: { id: 'legend', label: '傳說', color: '#ffd966', bg: 'rgba(250,204,21,0.25)', mult: 2.25, petExp: 320, sellGold: 360 },
 };
+
+export function getRarityLabel(rarity) {
+  return RARITY_META[rarity]?.label || '普通';
+}
 
 export const SLOT_LABELS = {
   weapon: '武器',
@@ -326,12 +335,26 @@ export function createFreshSave(name = '', classId = 'maid') {
       unlockedCgs: [],
       completedScenes: [],
       prairieShards: 0,
+      rabbitKills: 0,
+      ch1TransitionDone: false,
       killedWolf: false,
       killedCrab: false,
       killedWyvern: false,
       killedGargoyle: false,
       lv5ToastShown: false,
     },
+    sideQuests: {
+      progress: {},
+      completed: {},
+      blessingTalked: {},
+    },
+    boardQuests: {
+      dateKey: getTodayKey(),
+      completedCount: 0,
+      maxDaily: 5,
+      active: null,
+    },
+    blessingBuffUntil: 0,
     monument: [
       { name: '聖亞里昂初代誓約者', classId: 'knight', lv: 60, enhance: 10, date: '2026-12-25', note: '首位點亮天使城晨光嘅英雄' },
     ],
@@ -341,12 +364,24 @@ export function createFreshSave(name = '', classId = 'maid') {
 }
 
 /**
- * 檢查並執行 V2.2 存檔版本遷移：版本不符一律徹底清空舊存檔重置為 Lv.1
+ * 檢查並執行安全存檔遷移：保留現有等級、裝備與強化，自動補齊新欄位預設值（絕不強制清檔）
  */
 export function checkAndMigrateSaveVersion() {
   try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && (COMPATIBLE_VERSIONS.has(parsed.version) || typeof parsed.lv === 'number')) {
+        localStorage.setItem(VERSION_KEY, SAVE_VERSION);
+        return false;
+      }
+    }
     const ver = localStorage.getItem(VERSION_KEY);
-    if (ver !== SAVE_VERSION) {
+    if (!ver) {
+      localStorage.setItem(VERSION_KEY, SAVE_VERSION);
+      return false;
+    }
+    if (!COMPATIBLE_VERSIONS.has(ver)) {
       for (const k of LEGACY_KEYS) {
         localStorage.removeItem(k);
       }
@@ -354,6 +389,7 @@ export function checkAndMigrateSaveVersion() {
       localStorage.setItem(VERSION_KEY, SAVE_VERSION);
       return true;
     }
+    localStorage.setItem(VERSION_KEY, SAVE_VERSION);
   } catch {
     // ignore storage errors
   }
@@ -382,13 +418,15 @@ export function loadSave() {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return { save: createFreshSave(), wasReset: false };
     const parsed = JSON.parse(raw);
-    if (!parsed || parsed.version !== SAVE_VERSION) {
+    if (!parsed || typeof parsed !== 'object' || (!COMPATIBLE_VERSIONS.has(parsed.version) && typeof parsed.lv !== 'number')) {
       return { save: purgeAllSaveData(), wasReset: true };
     }
     const base = createFreshSave(parsed.name || '', parsed.classId || 'maid');
+    const migrated = parsed.version !== SAVE_VERSION;
     const merged = {
       ...base,
       ...parsed,
+      version: SAVE_VERSION,
       equipped: parsed.equipped && parsed.equipped.weapon ? parsed.equipped : base.equipped,
       bag: Array.isArray(parsed.bag) ? parsed.bag : [],
       pet: { ...base.pet, ...(parsed.pet || {}) },
@@ -400,11 +438,29 @@ export function loadSave() {
         ...(parsed.story || {}),
         unlockedCgs: Array.isArray(parsed.story?.unlockedCgs) ? parsed.story.unlockedCgs : [],
         completedScenes: Array.isArray(parsed.story?.completedScenes) ? parsed.story.completedScenes : [],
+        rabbitKills: typeof parsed.story?.rabbitKills === 'number' ? parsed.story.rabbitKills : 0,
+        ch1TransitionDone: Boolean(parsed.story?.ch1TransitionDone),
       },
+      sideQuests: {
+        progress: parsed.sideQuests?.progress && typeof parsed.sideQuests.progress === 'object' ? parsed.sideQuests.progress : {},
+        completed: parsed.sideQuests?.completed && typeof parsed.sideQuests.completed === 'object' ? parsed.sideQuests.completed : {},
+        blessingTalked: parsed.sideQuests?.blessingTalked && typeof parsed.sideQuests.blessingTalked === 'object' ? parsed.sideQuests.blessingTalked : {},
+      },
+      boardQuests: parsed.boardQuests && typeof parsed.boardQuests === 'object'
+        ? {
+            ...base.boardQuests,
+            ...parsed.boardQuests,
+            maxDaily: 5,
+          }
+        : base.boardQuests,
+      blessingBuffUntil: typeof parsed.blessingBuffUntil === 'number' ? parsed.blessingBuffUntil : 0,
       monument: Array.isArray(parsed.monument) && parsed.monument.length ? parsed.monument : base.monument,
     };
     ensureDailyReset(merged);
-    return { save: merged, wasReset: false };
+    if (migrated) {
+      persistSave(merged);
+    }
+    return { save: merged, wasReset: false, wasMigrated: migrated };
   } catch {
     return { save: createFreshSave(), wasReset: false };
   }
@@ -423,7 +479,7 @@ export function persistSave(save) {
 }
 
 /**
- * 計算離線掛機收益：離開 >= 5 分鐘生效，最多累計 12 小時，嚴格套用 0.5x 減半經驗
+ * 計算離線掛機收益：離開 >= 5 分鐘生效，最多累計 12 小時，嚴格套用 0.5x 減半經驗（V2.3 3 日節奏）
  */
 export function calcOfflineReward(save, nowMs = Date.now()) {
   if (!save || !save.lastActiveAt || !save.name) return null;
@@ -436,13 +492,13 @@ export function calcOfflineReward(save, nowMs = Date.now()) {
   const minutes = Math.floor(clampedMs / 60000);
   const lv = save.lv || 1;
   // 按目前等級區域怪嘅減半（0.5x）節奏估計
-  const baseMobExp = 42 * Math.pow(lv, 1.38);
+  const baseMobExp = 24 * Math.pow(lv, 1.38);
   const killsPerMin = 1.6;
   const rawExp = Math.round(minutes * killsPerMin * baseMobExp * 0.5);
-  // 確保唔會一晚爆滿級：單次最多給現級所需 165%（約升 1–2 級）
-  const maxCap = Math.round(calcExpNeeded(lv) * 1.65);
+  // 確保唔會一晚爆滿級：單次最多給現級所需 115%
+  const maxCap = Math.round(calcExpNeeded(lv) * 1.15);
   const exp = save.lv >= MAX_LEVEL ? 0 : Math.min(rawExp, maxCap);
-  const gold = Math.round(minutes * (18 + lv * 5.2));
+  const gold = Math.round(minutes * (9 + lv * 2.8));
   const stones = Math.min(8, Math.floor(minutes / 90));
   const redPotions = Math.min(10, Math.floor(minutes / 60));
 
@@ -559,6 +615,12 @@ export function canClaimAnyBounty(save) {
   if (d.tasks.some((t) => !t.claimed && t.progress >= t.target)) return true;
   if (!d.bonusClaimed && d.tasks.every((t) => t.claimed)) return true;
   return false;
+}
+
+export function hasBetterGearInBag(save) {
+  if (!save || !Array.isArray(save.bag) || !save.bag.length) return false;
+  const eq = save.equipped || {};
+  return save.bag.some((it) => it && (it.power || 0) > (eq[it.slot]?.power || 0));
 }
 
 export function hasRedDotAlert(save) {

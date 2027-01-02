@@ -6,6 +6,7 @@
 
 import { MAPS } from './assetManifest.js';
 import { REQUIRED_SEALS, pickBestMapForLevel } from './progression.js';
+import { getNpcSideQuestMarker } from './sideQuests.js';
 
 export const NPC_ORDER = ['lilith', 'sebas', 'blacksmith'];
 
@@ -18,9 +19,9 @@ export const STORY_NPCS = {
     x: 525,
     y: 365,
     idleBubbles: [
-      '穿越 6 大地圖，向 Lv.60 進發呀！',
-      '手動打怪 100% 經驗，內掛減半 0.5x 喔～',
-      '記得每日清「誓約懸賞」拎天使聖印！',
+      '得閒去草原執幾包香草茶葉呀～',
+      '支線任務俾全額經驗，唔受內掛減半！',
+      '每日清晒 5 張委託板，升 lv 快好多㗎！',
     ],
   },
   sebas: {
@@ -31,9 +32,9 @@ export const STORY_NPCS = {
     x: 965,
     y: 420,
     idleBubbles: [
-      '儲齊 3 枚聖印並升上 Lv.60 即可覺醒！',
-      '祭風試煉塔每日可以掃蕩一次，唔好蝕～',
-      '英雄碑就喺左邊，覺醒後記得去刻名！',
+      '記住跨 5 級打怪會畀等級壓制呀！',
+      '試煉塔每日免費掃蕩一次，唔好蝕底～',
+      '儲齊 3 枚聖印同 Lv.60 先可以覺醒！',
     ],
   },
   blacksmith: {
@@ -44,9 +45,9 @@ export const STORY_NPCS = {
     x: 1110,
     y: 560,
     idleBubbles: [
-      '換更強武器會無損繼承 +1~+10 強化！',
-      '+1~+4 必成，+7 以上記得帶防爆守護卷！',
-      '敲出 +10 熾天使之翼，全城都羨慕你！',
+      '換勁裝包你無損繼承 +1～+10 強化！',
+      '白兔仔又偷我塊磨刀石，幫我教訓佢！',
+      '衝 +5 以上記住剔防爆守護卷，唔好手震！',
     ],
   },
 };
@@ -188,25 +189,41 @@ export const STORY_SCENES = {
         speaker: 'blacksmith',
         side: 'right',
         name: '鐵匠阿福',
-        text: '城東彩虹草原最近好多史萊姆同花環白兔躁動起來。你由東南石階落去，過埋條小溪石橋打低佢哋，幫我執返 3 塊「草原魔力殘片」！',
+        text: '城東彩虹草原最近好多史萊姆同花環白兔躁動起來。你由東南石階落去，過埋條小溪石橋幫我執返 6 塊「草原魔力殘片」（順便教訓最少 3 隻彩虹白兔）！',
       },
     ],
   },
 
-  // 第一章尾：Lv.10 收集完成
+  // 第一章尾 → 第二章過渡（6 塊殘片＋3 隻白兔或 Lv.6+）
   ch1_lv10: {
     id: 'ch1_lv10',
     chapter: '第一章',
     title: '翡翠森林傳送陣開啟',
     lines: [
       {
+        speaker: 'blacksmith',
+        side: 'right',
+        name: '鐵匠阿福',
+        anim: 'bounce',
+        emotionIcon: 'sparkle',
+        text: '唔錯喎！6 塊草原魔力殘片全部齊晒，連嗰班咁惡嘅彩虹白兔都俾你搞掂！',
+      },
+      {
         speaker: 'lilith',
         side: 'left',
         name: '莉莉絲（水晶通訊）',
         comm: true,
         fx: 'white_flash',
+        emotionIcon: 'emoBang',
+        text: '收到殘片共鳴啦！草原東邊嘅藍色傳送陣已經爆發光柱開啟——通往【翡翠迷霧森林】嘅道路打開咗！',
+      },
+      {
+        speaker: 'lilith',
+        side: 'left',
+        name: '莉莉絲（水晶通訊）',
+        comm: true,
         emotionIcon: 'sparkle',
-        text: '收到魔力殘片啦！草原最東邊嘅藍色傳送陣已經爆發光柱開啟！下一個目的地係【翡翠迷霧森林】，記得睇路小心毒菇精靈！',
+        text: '森林入面啲毒菇精靈同翡翠巨狼好兇猛，跨 5 級打仲會畀「等級壓制」！記住升夠級先好挑機精英，我哋喺翡翠森林見！',
       },
     ],
   },
@@ -338,7 +355,7 @@ export const STORY_SCENES = {
         side: 'right',
         name: '賽巴斯（水晶通訊）',
         comm: true,
-        text: '海灣中央有精英「珊瑚巨蟹」守住。留意佢地上嘅水圈預警衝擊，手動閃開仲會觸發「完美閃避」送 3 秒雙倍爆擊！',
+        text: '海灣中央有精英「珊瑚巨蟹」守住。留意佢地上嘅水圈預警衝擊，手動閃開仲會觸發「完美閃避」送 4.5 秒雙倍爆擊！',
       },
     ],
   },
@@ -544,26 +561,33 @@ export const STORY_CHAPTER_LIST = [
 export function getNpcQuestMarker(npcId, save) {
   if (!save) return null;
   const done = new Set(save.story?.completedScenes || []);
+  // 1. 金色主線標記優先
   if (npcId === 'blacksmith') {
     if (!done.has('ch1_afuk')) return { type: 'quest', text: '!' };
     if ((save.enhance || 0) >= 3 && !done.has('ch1_plus3')) return { type: 'turnin', text: '?' };
-    return { type: 'forge', text: '衝裝' };
   }
   if (npcId === 'sebas') {
     if (save.lv >= 20 && save.story?.killedWolf && !done.has('ch2_adv20')) {
       return { type: 'turnin', text: '!' };
     }
-    return null;
   }
   if (npcId === 'lilith') {
     if (!done.has('prologue')) return { type: 'quest', text: '!' };
-    return null;
+  }
+
+  // 2. 天藍色支線標記
+  const sideMarker = getNpcSideQuestMarker(npcId, save);
+  if (sideMarker) return sideMarker;
+
+  // 3. 鐵匠常駐標記
+  if (npcId === 'blacksmith') {
+    return { type: 'forge', text: '衝裝' };
   }
   return null;
 }
 
 /**
- * 頂部第 2 行目標條：清晰顯示「當前主線章節 ＋ 最近小目標」與自動尋路座標
+ * 頂部第 2 行目標條：清晰顯示「當前主線章節 ＋ 最近小目標」與動態自動尋路文案
  */
 export function getGoalStatus(save, currentMapId = 'angel_city') {
   const lv = save?.lv || 1;
@@ -573,13 +597,16 @@ export function getGoalStatus(save, currentMapId = 'angel_city') {
   const done = new Set(st.completedScenes || []);
 
   if (save?.awakened) {
+    const inAltar = currentMapId === 'sky_altar';
     return {
       title: '終章已通關：覺醒熾天使',
       detail: '英雄碑已刻名 • 可挑戰 +10 / 試煉塔',
-      targetMapId: currentMapId === 'angel_city' ? 'sky_altar' : 'angel_city',
-      targetX: currentMapId === 'angel_city' ? 1024 : 430,
-      targetY: currentMapId === 'angel_city' ? 535 : 565,
-      btnText: currentMapId === 'angel_city' ? '再戰祭壇' : '返英雄碑',
+      targetMapId: inAltar ? 'angel_city' : 'sky_altar',
+      targetMobType: inAltar ? null : 'angel_king',
+      targetX: inAltar ? 430 : 1024,
+      targetY: inAltar ? 565 : 535,
+      btnText: inAltar ? '返英雄碑' : '再戰祭壇',
+      inTargetMap: false,
       ready: true,
     };
   }
@@ -610,26 +637,35 @@ export function getGoalStatus(save, currentMapId = 'angel_city') {
     };
   }
 
-  if ((st.prairieShards || 0) < 3 && lv < 11) {
+  const shards = st.prairieShards || 0;
+  const rabbits = st.rabbitKills || 0;
+  if ((shards < 6 || (rabbits < 3 && lv < 6)) && !done.has('ch1_lv10')) {
+    const inPrairie = currentMapId === 'angel_city';
     return {
-      title: `第一章：收集草原魔力殘片 (${st.prairieShards || 0}/3)`,
-      detail: lv < 5 ? '下階段 Lv.5 解鎖技2' : '下階段 Lv.10 開啟翡翠森林',
+      title: `第一章：草原殘片 (${shards}/6) • 白兔 (${Math.min(3, rabbits)}/3)`,
+      detail: lv < 5 ? '下階段 Lv.5 解鎖技2' : '完成後開啟翡翠森林傳送陣',
       targetMapId: 'angel_city',
-      targetX: 1555,
-      targetY: 820,
-      btnText: '去草原',
+      targetMobType: rabbits < 3 ? 'rabbit' : 'slime',
+      targetX: rabbits < 3 ? 1845 : 1555,
+      targetY: rabbits < 3 ? 835 : 865,
+      btnText: inPrairie ? '自動尋怪' : '去草原',
+      inTargetMap: inPrairie,
       ready: false,
     };
   }
 
   if (lv < 12 || !save?.pet?.unlocked) {
+    const inForest = currentMapId === 'emerald_forest';
     return {
-      title: `第二章：翡翠森林升 Lv.12 收編小翼`,
+      title: '第二章：翡翠森林收編小翼',
       detail: `目前 Lv.${lv} • 聖印 ${seals}/${REQUIRED_SEALS}`,
       targetMapId: 'emerald_forest',
+      targetMobType: 'mushroom',
       targetX: 760,
       targetY: 790,
-      btnText: '去森林',
+      btnText: inForest ? '自動尋怪' : '去森林',
+      inTargetMap: inForest,
+      petHook: { lv, targetLv: 12 },
       ready: false,
     };
   }
@@ -648,49 +684,61 @@ export function getGoalStatus(save, currentMapId = 'angel_city') {
   }
 
   if (lv < 20 || !st.killedWolf) {
+    const inForest = currentMapId === 'emerald_forest';
     return {
-      title: `第二章：討伐翡翠巨狼並升至 Lv.20`,
+      title: '第二章：討伐翡翠巨狼並升至 Lv.20',
       detail: `${st.killedWolf ? '已討伐巨狼' : '未討伐巨狼'} • 聖印 ${seals}/${REQUIRED_SEALS}`,
       targetMapId: 'emerald_forest',
-      targetX: 1140,
-      targetY: 580,
-      btnText: '自動尋路',
+      targetMobType: !st.killedWolf && lv >= 15 ? 'wolf' : 'mushroom',
+      targetX: !st.killedWolf ? 1140 : 760,
+      targetY: !st.killedWolf ? 580 : 790,
+      btnText: inForest ? (!st.killedWolf ? '前往精英區' : '自動尋怪') : '去森林',
+      inTargetMap: inForest,
       ready: false,
     };
   }
 
   if (!st.killedCrab || lv < 31) {
+    const inBay = currentMapId === 'coral_bay';
     return {
       title: `第三章：珊瑚海灣調查石碑（聖印 ${seals}/${REQUIRED_SEALS}）`,
       detail: st.killedCrab ? '下階段 Lv.31 前往水晶峽谷' : '目標：擊敗精英珊瑚巨蟹',
       targetMapId: 'coral_bay',
-      targetX: 780,
-      targetY: 440,
-      btnText: '去海灣',
+      targetMobType: st.killedCrab ? 'starfish' : 'crab',
+      targetX: st.killedCrab ? 860 : 780,
+      targetY: st.killedCrab ? 520 : 440,
+      btnText: inBay ? (st.killedCrab ? '自動尋怪' : '前往精英區') : '去海灣',
+      inTargetMap: inBay,
       ready: false,
     };
   }
 
   if (!st.killedWyvern || lv < 40) {
+    const inCanyon = currentMapId === 'crystal_canyon';
     return {
       title: `第四章：水晶峽谷揭開真相（聖印 ${seals}/${REQUIRED_SEALS}）`,
       detail: '目標：Lv.40 ＋ 擊敗紫晶飛龍',
       targetMapId: 'crystal_canyon',
+      targetMobType: st.killedWyvern ? 'golem' : 'wyvern',
       targetX: 980,
       targetY: 530,
-      btnText: '去峽谷',
+      btnText: inCanyon ? (st.killedWyvern ? '自動尋怪' : '前往精英區') : '去峽谷',
+      inTargetMap: inCanyon,
       ready: false,
     };
   }
 
   if (!st.killedGargoyle || seals < REQUIRED_SEALS) {
+    const inRuins = currentMapId === 'crimson_ruins';
     return {
       title: `第五章：集齊聖印 ${seals}/${REQUIRED_SEALS} 與討伐石像鬼`,
       detail: '每日懸賞全清必送聖印 ×1',
       targetMapId: 'crimson_ruins',
+      targetMobType: st.killedGargoyle ? 'wisp' : 'gargoyle',
       targetX: 1020,
       targetY: 540,
-      btnText: '去遺跡',
+      btnText: inRuins ? (st.killedGargoyle ? '自動尋怪' : '前往精英區') : '去遺跡',
+      inTargetMap: inRuins,
       ready: false,
     };
   }
@@ -698,24 +746,30 @@ export function getGoalStatus(save, currentMapId = 'angel_city') {
   if (lv < 60) {
     const bestMap = pickBestMapForLevel(lv);
     const md = MAPS[bestMap] || MAPS.sky_altar;
+    const inBest = currentMapId === bestMap;
     return {
       title: `終章備戰：升至 Lv.60（目前 Lv.${lv}）`,
       detail: `聖印 ${seals}/${REQUIRED_SEALS} 就緒 • 建議 ${md.shortName}`,
       targetMapId: bestMap,
+      targetMobType: null,
       targetX: md.mobSpawns?.[0]?.x || md.spawn.x,
       targetY: md.mobSpawns?.[0]?.y || md.spawn.y,
-      btnText: '去練級',
+      btnText: inBest ? '自動尋怪' : '去練級',
+      inTargetMap: inBest,
       ready: false,
     };
   }
 
+  const inAltar = currentMapId === 'sky_altar';
   return {
     title: '終章決戰：討伐祭風聖光祭壇波利王',
     detail: `Lv.60 • 聖印 ${seals}/${REQUIRED_SEALS} 可呼叫朋友幫推`,
     targetMapId: 'sky_altar',
+    targetMobType: 'angel_king',
     targetX: 1024,
     targetY: 535,
-    btnText: '直衝祭壇',
+    btnText: inAltar ? '前往精英區' : '直衝祭壇',
+    inTargetMap: inAltar,
     ready: true,
   };
 }
